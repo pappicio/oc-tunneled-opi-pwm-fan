@@ -1,0 +1,15 @@
+{
+  "temp_min": 30,
+  "temp_max": 70,
+  "min_pwm_pct": 25,
+  "max_pwm_pct": 100,
+  "pwm_step_pct": 5,
+  "hysteresis": 3,
+  "poll_interval": 2.0,
+  "manual_override": false,
+  "manual_pwm_pct": 100,
+  "pwm_frequency_hz": 20,
+  "startup_boost_ms": 100,
+  "off_duty_ns": 1000000,
+  "active_duty_ns": 0
+}

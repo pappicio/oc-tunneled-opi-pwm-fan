@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Orange Pi PWM Fan Controller</title>
+  <style>
+    :root {
+      --bg: #121417;
+      --card: #1b1f24;
+      --border: #2c323b;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #2f81f7;
+      --accent-hover: #1f6feb;
+      --ok: #3fb950;
+    }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .container { max-width: 720px; margin: 0 auto; }
+    h1 { font-size: 1.35rem; margin: 0 0 16px; display: flex; align-items: center; justify-content: space-between; }
+    .badge { font-size: 0.75rem; padding: 4px 10px; border-radius: 999px; background: #21262d; border: 1px solid var(--border); }
+    .grid-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
+    .stat-label { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; }
+    .stat-val { font-size: 1.7rem; font-weight: 700; }
+    .stat-sub { font-size: 0.75rem; color: var(--muted); margin-top: 4px; }
+    .bar-wrap { width: 100%; height: 10px; background: #0d1117; border-radius: 6px; overflow: hidden; margin-top: 10px; }
+    .bar-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--ok), var(--accent)); transition: width 0.3s ease; }
+    .form-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 14px; }
+    label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; }
+    input[type="number"], input[type="range"] {
+      width: 100%; background: #0d1117; border: 1px solid var(--border);
+      color: var(--text); padding: 8px 10px; border-radius: 6px; font-size: 0.95rem;
+    }
+    .row-switch { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-top: 1px solid var(--border); margin-top: 12px; }
+    button {
+      width: 100%; background: var(--accent); color: #fff; border: none;
+      padding: 12px; border-radius: 8px; font-size: 1rem; font-weight: 600; cursor: pointer; margin-top: 12px;
+    }
+    button:hover { background: var(--accent-hover); }
+    .toast { text-align: center; font-size: 0.85rem; color: var(--ok); margin-top: 8px; min-height: 20px; }
+    canvas { width: 100%; height: 150px; background: #0d1117; border-radius: 8px; border: 1px solid var(--border); }
+    @media (max-width: 560px) { .grid-stats, .form-grid { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>
+      <span>Orange Pi Zero 3W · Ventola PWM</span>
+      <span class="badge" id="modeBadge">AUTO</span>
+    </h1>
+
+    <div class="grid-stats">
+      <div class="card">
+        <div class="stat-label">Temperatura CPU</div>
+        <div class="stat-val" id="cpuTemp">-- °C</div>
+        <div class="stat-sub">thermal_zone0</div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Velocità PWM Attuale</div>
+        <div class="stat-val" id="pwmPct">-- %</div>
+        <div class="bar-wrap"><div class="bar-fill" id="pwmBar"></div></div>
+      </div>
+      <div class="card">
+        <div class="stat-label">Duty Cycle Hardware</div>
+        <div class="stat-val" id="dutyNs">--</div>
+        <div class="stat-sub" id="periodInfo">Period: -- ns (-- Hz)</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="stat-label" style="margin-bottom:8px;">Anteprima Curva a Gradini (Temperatura → PWM)</div>
+      <canvas id="curveCanvas" width="680" height="150"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="form-grid">
+        <div>
+          <label for="temp_min">Temperatura Minima Avvio (°C)</label>
+          <input type="number" id="temp_min" step="0.5" min="20" max="90" />
+        </div>
+        <div>
+          <label for="temp_max">Temperatura Massima 100% (°C)</label>
+          <input type="number" id="temp_max" step="0.5" min="30" max="100" />
+        </div>
+        <div>
+          <label for="min_pwm_pct">PWM Minimo all'avvio (%)</label>
+          <input type="number" id="min_pwm_pct" step="1" min="0" max="100" />
+        </div>
+        <div>
+          <label for="max_pwm_pct">PWM Massimo (%)</label>
+          <input type="number" id="max_pwm_pct" step="1" min="10" max="100" />
+        </div>
+        <div>
+          <label for="pwm_step_pct">Step di intervento PWM (%)</label>
+          <input type="number" id="pwm_step_pct" step="1" min="1" max="50" />
+        </div>
+        <div>
+          <label for="hysteresis">Isteresi spegnimento (°C)</label>
+          <input type="number" id="hysteresis" step="0.5" min="0" max="15" />
+        </div>
+        <div>
+          <label for="pwm_frequency_hz">Frequenza PWM (Hz)</label>
+          <select id="pwm_frequency_hz" style="width:100%; background:#0d1117; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:0.95rem;">
+            <option value="5">5 Hz</option>
+            <option value="10">10 Hz</option>
+            <option value="15">15 Hz</option>
+            <option value="20">20 Hz</option>
+            <option value="25">25 Hz</option>
+            <option value="30">30 Hz</option>
+            <option value="35">35 Hz</option>
+            <option value="40">40 Hz</option>
+            <option value="45">45 Hz</option>
+            <option value="50">50 Hz</option>
+            <option value="55">55 Hz</option>
+            <option value="60">60 Hz</option>
+            <option value="65">65 Hz</option>
+            <option value="70">70 Hz</option>
+            <option value="75">75 Hz</option>
+            <option value="80">80 Hz</option>
+            <option value="85">85 Hz</option>
+            <option value="90">90 Hz</option>
+            <option value="95">95 Hz</option>
+            <option value="100">100 Hz</option>
+          </select>
+        </div>
+        <div>
+          <label for="startup_boost_ms">Boost ventola all'avvio (100%)</label>
+          <select id="startup_boost_ms" style="width:100%; background:#0d1117; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:0.95rem;">
+            <option value="100">100 ms</option>
+            <option value="200">200 ms</option>
+            <option value="300">300 ms</option>
+            <option value="400">400 ms</option>
+            <option value="500">500 ms</option>
+            <option value="600">600 ms</option>
+            <option value="700">700 ms</option>
+            <option value="800">800 ms</option>
+            <option value="900">900 ms</option>
+            <option value="1000">1000 ms</option>
+            <option value="1100">1100 ms</option>
+            <option value="1200">1200 ms</option>
+            <option value="1300">1300 ms</option>
+            <option value="1400">1400 ms</option>
+            <option value="1500">1500 ms</option>
+            <option value="1600">1600 ms</option>
+            <option value="1700">1700 ms</option>
+            <option value="1800">1800 ms</option>
+            <option value="1900">1900 ms</option>
+            <option value="2000">2000 ms</option>
+            <option value="2100">2100 ms</option>
+            <option value="2200">2200 ms</option>
+            <option value="2300">2300 ms</option>
+            <option value="2400">2400 ms</option>
+            <option value="2500">2500 ms</option>
+            <option value="2600">2600 ms</option>
+            <option value="2700">2700 ms</option>
+            <option value="2800">2800 ms</option>
+            <option value="2900">2900 ms</option>
+            <option value="3000">3000 ms</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="row-switch">
+        <div>
+          <strong>Test Manuale PWM</strong>
+          <div style="font-size:0.8rem; color:var(--muted);">Forza una velocità fissa ignorando la temperatura</div>
+        </div>
+        <input type="checkbox" id="manual_override" style="width:20px; height:20px;" />
+      </div>
+
+      <div id="manualBox" style="display:none; margin-top:8px;">
+        <label for="manual_pwm_pct">PWM Manuale: <strong id="manualValLabel">50%</strong></label>
+        <input type="range" id="manual_pwm_pct" min="0" max="100" step="1" />
+      </div>
+
+      <button onclick="saveSettings()">Salva e Applica</button>
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+
+  <script>
+    let initialized = false;
+
+    function drawCurve() {
+      const canvas = document.getElementById("curveCanvas");
+      const ctx = canvas.getContext("2d");
+      const w = canvas.width, h = canvas.height;
+      ctx.clearRect(0, 0, w, h);
+
+      const tMin = parseFloat(document.getElementById("temp_min").value) || 45;
+      const tMax = Math.max(tMin + 1, parseFloat(document.getElementById("temp_max").value) || 70);
+      const pMin = parseInt(document.getElementById("min_pwm_pct").value) || 25;
+      const pMax = Math.max(pMin, parseInt(document.getElementById("max_pwm_pct").value) || 100);
+      const step = Math.max(1, parseInt(document.getElementById("pwm_step_pct").value) || 5);
+
+      const xStart = 30, xEnd = w - 20, yBottom = h - 20, yTop = 15;
+      const minScaleT = Math.max(20, tMin - 10);
+      const maxScaleT = Math.min(100, tMax + 10);
+
+      ctx.strokeStyle = "#2c323b";
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(xStart, yTop); ctx.lineTo(xStart, yBottom); ctx.lineTo(xEnd, yBottom);
+      ctx.stroke();
+
+      ctx.strokeStyle = "#2f81f7";
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+
+      for (let t = minScaleT; t <= maxScaleT; t += 0.25) {
+        let pct = 0;
+        if (t >= tMin) {
+          if (t >= tMax) pct = pMax;
+          else {
+            const raw = pMin + ((t - tMin) / (tMax - tMin)) * (pMax - pMin);
+            pct = Math.max(pMin, Math.min(pMax, Math.round(raw / step) * step));
+          }
+        }
+        const x = xStart + ((t - minScaleT) / (maxScaleT - minScaleT)) * (xEnd - xStart);
+        const y = yBottom - (pct / 100) * (yBottom - yTop);
+        if (t === minScaleT) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+
+      ctx.fillStyle = "#8b949e";
+      ctx.font = "11px sans-serif";
+      ctx.fillText(`${minScaleT}°C`, xStart, h - 5);
+      ctx.fillText(`${maxScaleT}°C`, xEnd - 30, h - 5);
+      ctx.fillText("100%", 2, yTop + 5);
+      ctx.fillText("0%", 8, yBottom);
+    }
+
+    async function fetchStatus() {
+      try {
+        const res = await fetch("/api/status");
+        const data = await res.json();
+        const tel = data.telemetry;
+        const cfg = data.config;
+
+        document.getElementById("cpuTemp").textContent = `${tel.cpu_temp.toFixed(1)} °C`;
+        document.getElementById("pwmPct").textContent = `${tel.pwm_pct} %`;
+        document.getElementById("dutyNs").textContent = `${tel.duty_ns} ns`;
+        const frequency = Math.round(1000000000 / tel.period_ns);
+        document.getElementById("periodInfo").textContent = `Period: ${tel.period_ns} ns (${frequency} Hz)`;
+        document.getElementById("pwmBar").style.width = `${tel.pwm_pct}%`;
+        document.getElementById("modeBadge").textContent = tel.mode;
+
+        if (!initialized) {
+          document.getElementById("temp_min").value = cfg.temp_min;
+          document.getElementById("temp_max").value = cfg.temp_max;
+          document.getElementById("min_pwm_pct").value = cfg.min_pwm_pct;
+          document.getElementById("max_pwm_pct").value = cfg.max_pwm_pct;
+          document.getElementById("pwm_step_pct").value = cfg.pwm_step_pct;
+          document.getElementById("hysteresis").value = cfg.hysteresis;
+          document.getElementById("pwm_frequency_hz").value = cfg.pwm_frequency_hz || 20;
+          document.getElementById("startup_boost_ms").value = cfg.startup_boost_ms || 1000;
+          document.getElementById("manual_override").checked = cfg.manual_override;
+          document.getElementById("manual_pwm_pct").value = cfg.manual_pwm_pct;
+          document.getElementById("manualValLabel").textContent = `${cfg.manual_pwm_pct}%`;
+          document.getElementById("manualBox").style.display = cfg.manual_override ? "block" : "none";
+          initialized = true;
+          drawCurve();
+        }
+      } catch (e) {}
+    }
+
+    async function saveSettings() {
+      const payload = {
+        temp_min: parseFloat(document.getElementById("temp_min").value),
+        temp_max: parseFloat(document.getElementById("temp_max").value),
+        min_pwm_pct: parseInt(document.getElementById("min_pwm_pct").value),
+        max_pwm_pct: parseInt(document.getElementById("max_pwm_pct").value),
+        pwm_step_pct: parseInt(document.getElementById("pwm_step_pct").value),
+        hysteresis: parseFloat(document.getElementById("hysteresis").value),
+        pwm_frequency_hz: parseInt(document.getElementById("pwm_frequency_hz").value),
+        startup_boost_ms: parseInt(document.getElementById("startup_boost_ms").value),
+        manual_override: document.getElementById("manual_override").checked,
+        manual_pwm_pct: parseInt(document.getElementById("manual_pwm_pct").value)
+      };
+
+      const res = await fetch("/api/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+      const out = await res.json();
+      const toast = document.getElementById("toast");
+      if (out.ok) {
+        toast.textContent = "Configurazione salvata e applicata.";
+        drawCurve();
+        setTimeout(() => toast.textContent = "", 3000);
+      } else {
+        toast.textContent = "Errore salvataggio: " + out.error;
+      }
+    }
+
+    document.getElementById("manual_override").addEventListener("change", (e) => {
+      document.getElementById("manualBox").style.display = e.target.checked ? "block" : "none";
+    });
+    document.getElementById("manual_pwm_pct").addEventListener("input", (e) => {
+      document.getElementById("manualValLabel").textContent = `${e.target.value}%`;
+    });
+    ["temp_min", "temp_max", "min_pwm_pct", "max_pwm_pct", "pwm_step_pct"].forEach(id => {
+      document.getElementById(id).addEventListener("input", drawCurve);
+    });
+
+    fetchStatus();
+    setInterval(fetchStatus, 1000);
+  </script>
+</body>
+</html>
