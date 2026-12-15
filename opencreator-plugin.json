@@ -8,7 +8,7 @@
   "startup": [
     {
       "name": "fan-daemon",
-      "exec": "bin/fan_daemon.py",
+      "exec": "bin/fan_daemon.sh",
       "type": "service"
     }
   ],
