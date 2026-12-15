@@ -2,19 +2,22 @@
   "id": "oc-tunneled-opi-pwm-fan",
   "name": "Orange Pi PWM Fan Controller",
   "version": "1.1.0",
-  "open_link": "http://opencreatorsbc.local:8099/",
   "description": "Controllo ventola PWM Orange Pi Zero 3W con interfaccia web per soglie e step.",
-  "author": "Custom",
-  "scripts": {
-    "install": "bin/install.sh",
-    "update": "bin/install.sh",
-    "uninstall": "bin/uninstall.sh"
-  },
+  "author": "pappicio",
+  "open_link": "http://opencreatorsbc.local:8099/",
   "startup": [
     {
       "name": "fan-daemon",
       "exec": "bin/fan_daemon.py",
       "type": "service"
     }
-  ]
+  ],
+  "scripts": {
+    "install": "bin/install.sh",
+    "update": "bin/install.sh",
+    "uninstall": "bin/uninstall.sh"
+  },
+  "requires": {
+    "modes": ["sbc"]
+  }
 }
