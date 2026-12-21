@@ -7,6 +7,9 @@ import time
 import signal
 import shutil
 import threading
+import re
+import tempfile
+import urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -41,10 +44,81 @@ DEFAULT_CONFIG = {
     "tach_chip": "gpiochip0",
     "tach_line": 37,
     "tach_ppr": 2,
-    "stall_alarm_s": 5
+    "stall_alarm_s": 5,
+    "bridge_enabled": True
 }
 
 startup_boost_until = 0.0
+
+# ------------------------------------------------------------------ bridge
+# Pubblica i dati della ventola sulla bacheca del ponte SBC <-> Creator:
+#  - in locale  ~/printer_data/bridge/data/<chiave>  (Klipper in tunneled)
+#  - sulla Creator  POST http://<IP Creator>:8765/api/data/<chiave>  (Klipper in SoC)
+# Valori in millesimi, pronti per [temperature_sensor] sensor_type: temperature_host
+BRIDGE_DATA = os.path.join(os.path.expanduser("~"), "printer_data", "bridge", "data")
+BRIDGE_KEYS = ("sbc_fan_rpm", "sbc_fan_pwm", "sbc_fan_stall")
+IP_RE = re.compile(r"[0-9]{1,3}(\.[0-9]{1,3}){3}")
+bridge_latest = {}
+bridge_event = threading.Event()
+
+
+def bridge_local_put(key, value):
+    os.makedirs(BRIDGE_DATA, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f".{key}.", dir=BRIDGE_DATA)
+    try:
+        with os.fdopen(fd, "w") as f:
+            f.write(f"{value}\n")
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, os.path.join(BRIDGE_DATA, key))
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+def creator_ip():
+    """IP della Creator tenuto aggiornato dal mode monitor (niente mDNS qui)."""
+    path = os.path.join(BRIDGE_DATA, "creator_ip")
+    try:
+        if time.time() - os.path.getmtime(path) > 300:
+            return None
+        with open(path) as f:
+            ip = f.read().strip()
+        return ip if IP_RE.fullmatch(ip) else None
+    except OSError:
+        return None
+
+
+def bridge_loop():
+    last_error = None
+    while running:
+        bridge_event.wait(10)
+        bridge_event.clear()
+        with state_lock:
+            enabled = config.get("bridge_enabled", True)
+            values = dict(bridge_latest)
+        if not enabled or not values:
+            continue
+        for key, value in values.items():
+            bridge_local_put(key, value)
+        ip = creator_ip()
+        if not ip:
+            continue
+        error = None
+        for key, value in values.items():
+            try:
+                req = urllib.request.Request(f"http://{ip}:8765/api/data/{key}",
+                                             data=str(value).encode(), method="POST",
+                                             headers={"Content-Type": "text/plain"})
+                with urllib.request.urlopen(req, timeout=3) as resp:
+                    resp.read()
+            except Exception as exc:
+                error = f"{key}: {exc}"
+                break
+        if error != last_error:
+            print(f"[BRIDGE] {'errore ' + error if error else 'invio alla Creator ok (' + ip + ')'}", flush=True)
+            last_error = error
 
 state_lock = threading.Lock()
 config = DEFAULT_CONFIG.copy()
@@ -347,6 +421,11 @@ def pwm_loop():
             telemetry["rpm"] = rpm
             telemetry["tach_status"] = tach.status
             telemetry["fan_stall"] = stall
+            if rpm is not None:
+                bridge_latest["sbc_fan_rpm"] = rpm * 1000
+                bridge_latest["sbc_fan_stall"] = 1000 if stall else 0
+            bridge_latest["sbc_fan_pwm"] = pct * 1000
+        bridge_event.set()
 
         poll = max(0.5, float(cfg.get("poll_interval", 2.0)))
         remaining = startup_boost_until - time.monotonic()
@@ -446,6 +525,7 @@ def main():
 
     t = threading.Thread(target=pwm_loop, daemon=True)
     t.start()
+    threading.Thread(target=bridge_loop, name="bridge", daemon=True).start()
 
     print(f"[INFO] Web UI attiva su http://0.0.0.0:{WEB_PORT}", flush=True)
     server.serve_forever()

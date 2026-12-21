@@ -1,9 +1,9 @@
 {
   "id": "oc-tunneled-opi-pwm-fan",
   "name": "Orange Pi PWM Fan Controller",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "open_link": "http://opencreatorsoc.local:8099/",
-  "description": "Controllo ventola PWM 4 fili (25 kHz, es. Noctua) con contagiri, per Orange Pi Zero 3W, con interfaccia web.",
+  "description": "Controllo ventola PWM 4 fili (25 kHz, es. Noctua) con contagiri per Orange Pi Zero 3W; pubblica RPM/PWM sul bridge per Klipper in SoC e tunneled.",
   "author": "Custom",
   "scripts": {
     "install": "bin/install.sh",
