@@ -20,7 +20,7 @@
     .container { max-width: 720px; margin: 0 auto; }
     h1 { font-size: 1.35rem; margin: 0 0 16px; display: flex; align-items: center; justify-content: space-between; }
     .badge { font-size: 0.75rem; padding: 4px 10px; border-radius: 999px; background: #21262d; border: 1px solid var(--border); }
-    .grid-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-bottom: 16px; }
+    .grid-stats { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin-bottom: 16px; }
     .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; margin-bottom: 16px; }
     .stat-label { font-size: 0.8rem; color: var(--muted); margin-bottom: 6px; }
     .stat-val { font-size: 1.7rem; font-weight: 700; }
@@ -63,6 +63,11 @@
         <div class="bar-wrap"><div class="bar-fill" id="pwmBar"></div></div>
       </div>
       <div class="card">
+        <div class="stat-label">Giri Ventola</div>
+        <div class="stat-val" id="rpm">-- RPM</div>
+        <div class="stat-sub" id="tachStatus">tach: --</div>
+      </div>
+      <div class="card">
         <div class="stat-label">Duty Cycle Hardware</div>
         <div class="stat-val" id="dutyNs">--</div>
         <div class="stat-sub" id="periodInfo">Period: -- ns (-- Hz)</div>
@@ -101,28 +106,10 @@
           <input type="number" id="hysteresis" step="0.5" min="0" max="15" />
         </div>
         <div>
-          <label for="pwm_frequency_hz">Frequenza PWM (Hz)</label>
+          <label for="pwm_frequency_hz">Tipo ventola</label>
           <select id="pwm_frequency_hz" style="width:100%; background:#0d1117; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:0.95rem;">
-            <option value="5">5 Hz</option>
-            <option value="10">10 Hz</option>
-            <option value="15">15 Hz</option>
-            <option value="20">20 Hz</option>
-            <option value="25">25 Hz</option>
-            <option value="30">30 Hz</option>
-            <option value="35">35 Hz</option>
-            <option value="40">40 Hz</option>
-            <option value="45">45 Hz</option>
-            <option value="50">50 Hz</option>
-            <option value="55">55 Hz</option>
-            <option value="60">60 Hz</option>
-            <option value="65">65 Hz</option>
-            <option value="70">70 Hz</option>
-            <option value="75">75 Hz</option>
-            <option value="80">80 Hz</option>
-            <option value="85">85 Hz</option>
-            <option value="90">90 Hz</option>
-            <option value="95">95 Hz</option>
-            <option value="100">100 Hz</option>
+            <option value="25000">4 fili PWM - 25 kHz (default)</option>
+            <option value="20">2 fili via MOSFET - 20 Hz</option>
           </select>
         </div>
         <div>
@@ -159,6 +146,32 @@
             <option value="2900">2900 ms</option>
             <option value="3000">3000 ms</option>
           </select>
+        </div>
+      </div>
+
+      <div class="row-switch">
+        <div>
+          <strong>PWM invertito</strong>
+          <div style="font-size:0.8rem; color:var(--muted);">Attivo se tra pin e ventola c'e' un transistor che inverte</div>
+        </div>
+        <input type="checkbox" id="pwm_inverted" style="width:20px; height:20px;" />
+      </div>
+
+      <div class="row-switch">
+        <div>
+          <strong>Contagiri</strong>
+          <div style="font-size:0.8rem; color:var(--muted);">Filo verde (tach) con pull-up interno</div>
+        </div>
+        <input type="checkbox" id="tach_enabled" style="width:20px; height:20px;" />
+      </div>
+      <div class="form-grid" style="margin-top:8px;">
+        <div>
+          <label for="tach_line">Linea GPIO tach (gpiochip0)</label>
+          <input type="number" id="tach_line" step="1" min="0" max="351" />
+        </div>
+        <div>
+          <label for="tach_ppr">Impulsi per giro</label>
+          <input type="number" id="tach_ppr" step="1" min="1" max="8" />
         </div>
       </div>
 
@@ -246,7 +259,10 @@
         const frequency = Math.round(1000000000 / tel.period_ns);
         document.getElementById("periodInfo").textContent = `Period: ${tel.period_ns} ns (${frequency} Hz)`;
         document.getElementById("pwmBar").style.width = `${tel.pwm_pct}%`;
-        document.getElementById("modeBadge").textContent = tel.mode;
+        document.getElementById("modeBadge").textContent = tel.fan_stall ? "VENTOLA FERMA!" : tel.mode;
+        document.getElementById("modeBadge").style.background = tel.fan_stall ? "#da3633" : "";
+        document.getElementById("rpm").textContent = (tel.rpm === null || tel.rpm === undefined) ? "-- RPM" : `${tel.rpm} RPM`;
+        document.getElementById("tachStatus").textContent = `tach: ${tel.tach_status || "--"}`;
 
         if (!initialized) {
           document.getElementById("temp_min").value = cfg.temp_min;
@@ -255,7 +271,13 @@
           document.getElementById("max_pwm_pct").value = cfg.max_pwm_pct;
           document.getElementById("pwm_step_pct").value = cfg.pwm_step_pct;
           document.getElementById("hysteresis").value = cfg.hysteresis;
-          document.getElementById("pwm_frequency_hz").value = cfg.pwm_frequency_hz || 20;
+          const fsel = document.getElementById("pwm_frequency_hz");
+          fsel.value = String(cfg.pwm_frequency_hz);
+          if (fsel.value === "") fsel.value = "25000";  // valore sconosciuto -> 4 fili
+          document.getElementById("pwm_inverted").checked = cfg.pwm_inverted !== false;
+          document.getElementById("tach_enabled").checked = cfg.tach_enabled !== false;
+          document.getElementById("tach_line").value = cfg.tach_line ?? 37;
+          document.getElementById("tach_ppr").value = cfg.tach_ppr ?? 2;
           document.getElementById("startup_boost_ms").value = cfg.startup_boost_ms || 1000;
           document.getElementById("manual_override").checked = cfg.manual_override;
           document.getElementById("manual_pwm_pct").value = cfg.manual_pwm_pct;
@@ -277,10 +299,17 @@
         hysteresis: parseFloat(document.getElementById("hysteresis").value),
         pwm_frequency_hz: parseInt(document.getElementById("pwm_frequency_hz").value),
         startup_boost_ms: parseInt(document.getElementById("startup_boost_ms").value),
+        pwm_inverted: document.getElementById("pwm_inverted").checked,
+        tach_enabled: document.getElementById("tach_enabled").checked,
+        tach_line: parseInt(document.getElementById("tach_line").value),
+        tach_ppr: parseInt(document.getElementById("tach_ppr").value),
         manual_override: document.getElementById("manual_override").checked,
         manual_pwm_pct: parseInt(document.getElementById("manual_pwm_pct").value)
       };
 
+      for (const k of Object.keys(payload)) {
+        if (typeof payload[k] === "number" && isNaN(payload[k])) delete payload[k];
+      }
       const res = await fetch("/api/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

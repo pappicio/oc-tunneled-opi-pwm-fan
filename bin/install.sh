@@ -30,4 +30,9 @@ elif [ ! -d /sys/class/pwm/pwmchip0/pwm0 ] && [ -w /sys/class/pwm/pwmchip0/expor
     echo 0 > /sys/class/pwm/pwmchip0/export 2>/dev/null || true
 fi
 
+if ! command -v gpiomon >/dev/null 2>&1; then
+    echo "[INFO] gpiomon mancante, installo gpiod per il contagiri..."
+    sudo apt-get install -y gpiod >/dev/null 2>&1 || echo "[WARN] Installa a mano: sudo apt install gpiod"
+fi
+
 echo "Installazione opi-pwm-fan completata."

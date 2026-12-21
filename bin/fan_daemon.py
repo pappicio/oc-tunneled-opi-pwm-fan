@@ -5,6 +5,7 @@ import sys
 import json
 import time
 import signal
+import shutil
 import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
@@ -15,8 +16,9 @@ WEB_INDEX = os.path.join(BASE_DIR, "web", "index.html")
 PWM_CHIP = "/sys/class/pwm/pwmchip0"
 PWM_CHANNEL = f"{PWM_CHIP}/pwm0"
 THERMAL_ZONE = "/sys/class/thermal/thermal_zone0/temp"
-DEFAULT_FREQUENCY_HZ = 20
-PWM_POLARITY = "inversed"
+DEFAULT_FREQUENCY_HZ = 25000  # Noctua/Intel 4-pin: 25 kHz
+FREQ_MIN_HZ = 10
+FREQ_MAX_HZ = 50000
 WEB_PORT = 8099
 
 DEFAULT_CONFIG = {
@@ -30,7 +32,13 @@ DEFAULT_CONFIG = {
     "manual_override": False,
     "manual_pwm_pct": 50,
     "pwm_frequency_hz": DEFAULT_FREQUENCY_HZ,
-    "startup_boost_ms": 1000
+    "pwm_inverted": True,
+    "startup_boost_ms": 1000,
+    "tach_enabled": True,
+    "tach_chip": "gpiochip0",
+    "tach_line": 37,
+    "tach_ppr": 2,
+    "stall_alarm_s": 5
 }
 
 startup_boost_until = 0.0
@@ -43,7 +51,10 @@ telemetry = {
     "duty_ns": 0,
     "period_ns": 1_000_000_000 // DEFAULT_FREQUENCY_HZ,
     "fan_active": False,
-    "mode": "AUTO"
+    "mode": "AUTO",
+    "rpm": None,
+    "tach_status": "off",
+    "fan_stall": False
 }
 running = True
 
@@ -55,6 +66,17 @@ def load_config():
             with open(CONFIG_FILE, "r") as f:
                 loaded = json.load(f)
                 config.update(loaded)
+            # Solo due modi: 4 fili (25 kHz, priorita') o 2 fili (20 Hz). Altro -> 4 fili.
+            try:
+                f = int(config.get("pwm_frequency_hz") or 0)
+            except Exception:
+                f = 0
+            config["pwm_frequency_hz"] = 20 if f == 20 else DEFAULT_FREQUENCY_HZ
+            for k, v in DEFAULT_CONFIG.items():
+                config.setdefault(k, v)
+            for k in ("off_duty_ns", "active_duty_ns"):
+                config.pop(k, None)
+            save_config()
         except Exception as e:
             print(f"[WARN] Errore lettura config.json, uso default: {e}", flush=True)
     else:
@@ -85,10 +107,29 @@ def read_cpu_temp():
         return 60.0
 
 
+def clamp_freq(freq):
+    try:
+        freq = int(freq)
+    except Exception:
+        freq = DEFAULT_FREQUENCY_HZ
+    return max(FREQ_MIN_HZ, min(FREQ_MAX_HZ, freq))
+
+
 def get_period_ns(cfg):
-    freq = int(cfg.get("pwm_frequency_hz", DEFAULT_FREQUENCY_HZ))
-    freq = max(5, min(100, round(freq / 5) * 5))
-    return 1_000_000_000 // freq
+    return 1_000_000_000 // clamp_freq(cfg.get("pwm_frequency_hz", DEFAULT_FREQUENCY_HZ))
+
+
+def polarity_of(cfg):
+    return "inversed" if cfg.get("pwm_inverted", True) else "normal"
+
+
+def duty_for(pct, period_ns, cfg):
+    # Con polarita' "inversed" il kernel inverte gia' l'uscita: il duty scritto
+    # resta il tempo "attivo" logico. Qui manteniamo la logica storica del plugin:
+    # inversed -> duty = (100-pct), normal -> duty = pct.
+    if cfg.get("pwm_inverted", True):
+        return int(((100 - pct) / 100.0) * period_ns)
+    return int((pct / 100.0) * period_ns)
 
 
 def _read_sysfs_str(path_str):
@@ -99,24 +140,110 @@ def _read_sysfs_str(path_str):
         return None
 
 
+def apply_pwm_hw(period_ns, duty_ns, polarity):
+    """Riprogramma il canale: disable -> duty 0 -> polarity -> period -> duty -> enable.
+    Il duty va azzerato PRIMA di cambiare period, altrimenti il kernel rifiuta."""
+    write_sysfs(f"{PWM_CHANNEL}/enable", 0)
+    write_sysfs(f"{PWM_CHANNEL}/duty_cycle", 0)
+    if _read_sysfs_str(f"{PWM_CHANNEL}/polarity") != polarity:
+        write_sysfs(f"{PWM_CHANNEL}/polarity", polarity)
+    write_sysfs(f"{PWM_CHANNEL}/period", period_ns)
+    write_sysfs(f"{PWM_CHANNEL}/duty_cycle", duty_ns)
+    write_sysfs(f"{PWM_CHANNEL}/enable", 1)
+
+
 def setup_pwm():
     if not os.path.exists(PWM_CHANNEL):
         write_sysfs(f"{PWM_CHIP}/export", 0)
         time.sleep(0.2)
     with state_lock:
-        period_ns = get_period_ns(config)
-    cur_enable = _read_sysfs_str(f"{PWM_CHANNEL}/enable")
-    cur_polarity = _read_sysfs_str(f"{PWM_CHANNEL}/polarity")
-    if cur_enable == "1" and cur_polarity != PWM_POLARITY:
-        write_sysfs(f"{PWM_CHANNEL}/enable", 0)
-        cur_enable = "0"
-    if cur_polarity != PWM_POLARITY:
-        write_sysfs(f"{PWM_CHANNEL}/polarity", PWM_POLARITY)
-    write_sysfs(f"{PWM_CHANNEL}/period", period_ns)
-    # Inverted polarity: duty 0 means maximum fan speed.
-    write_sysfs(f"{PWM_CHANNEL}/duty_cycle", 0)
-    if cur_enable != "1":
-        write_sysfs(f"{PWM_CHANNEL}/enable", 1)
+        cfg = config.copy()
+    period_ns = get_period_ns(cfg)
+    apply_pwm_hw(period_ns, duty_for(100, period_ns, cfg), polarity_of(cfg))
+
+
+class Tach:
+    """Conta i fronti di discesa del filo tach (verde) tramite gpiomon (libgpiod v1/v2),
+    con pull-up interno: niente resistenza esterna."""
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.count = 0
+        self.proc = None
+        self.sig = None
+        self.status = "off"
+        self.v2 = None
+
+    def _detect_v2(self):
+        if self.v2 is None:
+            try:
+                out = subprocess.run(["gpiomon", "--version"], capture_output=True, text=True, timeout=3).stdout
+                self.v2 = " v2" in out
+            except Exception:
+                self.v2 = False
+        return self.v2
+
+    def _cmd(self, chip, line):
+        if self._detect_v2():
+            cmd = ["gpiomon", "-b", "pull-up", "-e", "falling", "-c", chip, str(line)]
+        else:
+            cmd = ["gpiomon", "-B", "pull-up", "-f", chip, str(line)]
+        if shutil.which("stdbuf"):
+            cmd = ["stdbuf", "-oL"] + cmd
+        return cmd
+
+    def _reader(self, proc):
+        for _ in proc.stdout:
+            with self.lock:
+                self.count += 1
+
+    def stop(self):
+        if self.proc and self.proc.poll() is None:
+            self.proc.terminate()
+            try:
+                self.proc.wait(timeout=2)
+            except Exception:
+                self.proc.kill()
+        self.proc = None
+
+    def ensure(self, cfg):
+        """Avvia/riavvia gpiomon se serve. Ritorna True se il tach e' attivo."""
+        if not cfg.get("tach_enabled", True):
+            self.stop()
+            self.status = "off"
+            return False
+        sig = (cfg.get("tach_chip", "gpiochip0"), int(cfg.get("tach_line", 37)))
+        if self.proc and self.proc.poll() is None and sig == self.sig:
+            return True
+        self.stop()
+        if not shutil.which("gpiomon"):
+            self.status = "gpiomon mancante (sudo apt install gpiod)"
+            return False
+        try:
+            self.proc = subprocess.Popen(self._cmd(*sig), stdout=subprocess.PIPE,
+                                         stderr=subprocess.PIPE, text=True, bufsize=1)
+        except Exception as e:
+            self.status = f"errore avvio gpiomon: {e}"
+            return False
+        time.sleep(0.3)
+        if self.proc.poll() is not None:
+            err = (self.proc.stderr.read() or "").strip().splitlines()
+            self.status = "gpiomon: " + (err[-1] if err else "terminato")
+            self.proc = None
+            return False
+        self.sig = sig
+        self.status = f"ok ({sig[0]} line {sig[1]})"
+        threading.Thread(target=self._reader, args=(self.proc,), daemon=True).start()
+        return True
+
+    def take(self):
+        with self.lock:
+            c = self.count
+            self.count = 0
+        return c
+
+
+tach = Tach()
 
 
 def compute_pwm_pct(temp, cfg, currently_active):
@@ -154,8 +281,11 @@ def compute_pwm_pct(temp, cfg, currently_active):
 
 def pwm_loop():
     last_duty = -1
-    last_period = -1
+    last_hw = None
     fan_active = False
+    last_tach_t = time.monotonic()
+    tach.take()
+    stall_since = None
 
     while running:
         temp = read_cpu_temp()
@@ -163,24 +293,46 @@ def pwm_loop():
             cfg = config.copy()
 
         period_ns = get_period_ns(cfg)
+        polarity = polarity_of(cfg)
         pct, fan_active = compute_pwm_pct(temp, cfg, fan_active)
-        remaining = startup_boost_until - time.monotonic()
-        if remaining > 0:
+        boosting = (startup_boost_until - time.monotonic()) > 0
+        if boosting:
             pct, fan_active = 100, True
 
-        # Logical fan speed is inverted for the hardware duty.
-        duty_ns = int(((100 - pct) / 100.0) * period_ns)
+        duty_ns = duty_for(pct, period_ns, cfg)
 
-        if period_ns != last_period:
-            write_sysfs(f"{PWM_CHANNEL}/enable", 0)
-            write_sysfs(f"{PWM_CHANNEL}/period", period_ns)
-            write_sysfs(f"{PWM_CHANNEL}/duty_cycle", duty_ns)
-            write_sysfs(f"{PWM_CHANNEL}/enable", 1)
-            last_period = period_ns
+        if (period_ns, polarity) != last_hw:
+            apply_pwm_hw(period_ns, duty_ns, polarity)
+            last_hw = (period_ns, polarity)
             last_duty = duty_ns
         elif duty_ns != last_duty:
             write_sysfs(f"{PWM_CHANNEL}/duty_cycle", duty_ns)
             last_duty = duty_ns
+
+        # --- contagiri ---
+        rpm = None
+        now = time.monotonic()
+        if tach.ensure(cfg):
+            pulses = tach.take()
+            dt = now - last_tach_t
+            ppr = max(1, int(cfg.get("tach_ppr", 2)))
+            if dt > 0:
+                rpm = int(round(pulses / dt * 60.0 / ppr))
+        else:
+            tach.take()
+        last_tach_t = now
+
+        stall = False
+        if rpm is not None and pct > 0 and not boosting:
+            if rpm == 0:
+                stall_since = stall_since or now
+                stall = (now - stall_since) >= float(cfg.get("stall_alarm_s", 5))
+            else:
+                stall_since = None
+        else:
+            stall_since = None
+        if stall and not telemetry.get("fan_stall"):
+            print(f"[ALARM] Ventola ferma: PWM {pct}% ma 0 RPM", flush=True)
 
         with state_lock:
             telemetry["cpu_temp"] = temp
@@ -189,6 +341,9 @@ def pwm_loop():
             telemetry["period_ns"] = period_ns
             telemetry["fan_active"] = fan_active
             telemetry["mode"] = "MANUALE" if cfg.get("manual_override") else "AUTO"
+            telemetry["rpm"] = rpm
+            telemetry["tach_status"] = tach.status
+            telemetry["fan_stall"] = stall
 
         poll = max(0.5, float(cfg.get("poll_interval", 2.0)))
         remaining = startup_boost_until - time.monotonic()
@@ -237,10 +392,13 @@ class WebHandler(BaseHTTPRequestHandler):
                 new_cfg = json.loads(raw.decode("utf-8"))
                 with state_lock:
                     for key in DEFAULT_CONFIG:
-                        if key in new_cfg:
+                        if key in new_cfg and new_cfg[key] is not None:
                             config[key] = new_cfg[key]
-                    freq = int(config.get("pwm_frequency_hz", DEFAULT_FREQUENCY_HZ))
-                    config["pwm_frequency_hz"] = max(5, min(100, round(freq / 5) * 5))
+                    try:
+                        f = int(config.get("pwm_frequency_hz") or 0)
+                    except Exception:
+                        f = 0
+                    config["pwm_frequency_hz"] = 20 if f == 20 else DEFAULT_FREQUENCY_HZ
                     save_config()
                     updated = config.copy()
                 self._send_json({"ok": True, "config": updated})
@@ -253,8 +411,11 @@ class WebHandler(BaseHTTPRequestHandler):
 def cleanup(signum=None, frame=None):
     global running
     running = False
-    # Inverted polarity: keep the fan at full speed on daemon shutdown.
-    write_sysfs(f"{PWM_CHANNEL}/duty_cycle", 0)
+    tach.stop()
+    # In uscita lascia la ventola al 100%.
+    with state_lock:
+        cfg = config.copy()
+    write_sysfs(f"{PWM_CHANNEL}/duty_cycle", duty_for(100, get_period_ns(cfg), cfg))
     sys.exit(0)
 
 
@@ -262,8 +423,15 @@ def main():
     signal.signal(signal.SIGTERM, cleanup)
     signal.signal(signal.SIGINT, cleanup)
 
+    # Prima la porta: se un'altra istanza e' gia' attiva, esci SENZA toccare il PWM
+    try:
+        server = ThreadingHTTPServer(("0.0.0.0", WEB_PORT), WebHandler)
+    except OSError as e:
+        print(f"[ERR] Porta {WEB_PORT} occupata (altra istanza attiva?): {e}", flush=True)
+        sys.exit(1)
+
     subprocess.run(
-        ["sudo", "/home/pi/printer_data/plugins/oc-tunneled-opi-pwm-fan/bin/pwm_prepare.sh"],
+        ["sudo", "-n", os.path.join(BASE_DIR, "bin", "pwm_prepare.sh")],
         check=False,
     )
 
@@ -276,7 +444,6 @@ def main():
     t = threading.Thread(target=pwm_loop, daemon=True)
     t.start()
 
-    server = ThreadingHTTPServer(("0.0.0.0", WEB_PORT), WebHandler)
     print(f"[INFO] Web UI attiva su http://0.0.0.0:{WEB_PORT}", flush=True)
     server.serve_forever()
 

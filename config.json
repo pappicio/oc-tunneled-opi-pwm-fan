@@ -7,9 +7,13 @@
   "hysteresis": 3,
   "poll_interval": 2.0,
   "manual_override": false,
-  "manual_pwm_pct": 100,
-  "pwm_frequency_hz": 20,
-  "startup_boost_ms": 100,
-  "off_duty_ns": 1000000,
-  "active_duty_ns": 0
+  "manual_pwm_pct": 51,
+  "pwm_frequency_hz": 25000,
+  "pwm_inverted": true,
+  "startup_boost_ms": 1000,
+  "tach_enabled": true,
+  "tach_chip": "gpiochip0",
+  "tach_line": 37,
+  "tach_ppr": 2,
+  "stall_alarm_s": 5
 }

@@ -12,4 +12,11 @@ if [ ! -d "$PWM_CHIP/pwm0" ] && [ -w "$PWM_CHIP/export" ]; then
     chgrp -R gpio "$PWM_DEV/pwm/pwmchip0" 2>/dev/null || true
     chmod -R g+rwX "$PWM_DEV/pwm/pwmchip0" 2>/dev/null || true
 fi
+
+# Contagiri: accesso a /dev/gpiochip* per gpiomon (gruppo gpio)
+for c in /dev/gpiochip*; do
+    [ -e "$c" ] || continue
+    chgrp gpio "$c" 2>/dev/null || true
+    chmod 0660 "$c" 2>/dev/null || true
+done
 exit 0
