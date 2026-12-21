@@ -296,9 +296,14 @@
       if (window.__lastTel) {
         const t = Math.max(minScaleT, Math.min(maxScaleT, window.__lastTel.cpu_temp));
         const x = xOf(t), y = yBottom - (window.__lastTel.pwm_pct / 100) * (yBottom - yTop);
-        ctx.fillStyle = "#f0883e";
-        ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
-        ctx.fillText(`${window.__lastTel.cpu_temp.toFixed(1)}° → ${window.__lastTel.pwm_pct}%`, Math.min(x + 8, xEnd - 90), Math.max(y - 8, yTop + 22));
+        ctx.fillStyle = "#ffd33d"; ctx.strokeStyle = "#0d1117"; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, 6, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+        const label = `${window.__lastTel.cpu_temp.toFixed(1)}° → ${window.__lastTel.pwm_pct}%`;
+        ctx.font = "bold 13px sans-serif";
+        const lx = Math.min(x + 10, xEnd - ctx.measureText(label).width - 4), ly = Math.max(y - 10, yTop + 24);
+        ctx.lineWidth = 3; ctx.strokeText(label, lx, ly);
+        ctx.fillText(label, lx, ly);
+        ctx.font = "11px sans-serif"; ctx.lineWidth = 1;
       }
       ctx.fillStyle = "#8b949e";
       ctx.fillText(`${minScaleT}°C`, xStart, h - 5);
