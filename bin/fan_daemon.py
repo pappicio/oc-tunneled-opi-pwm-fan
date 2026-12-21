@@ -8,7 +8,6 @@ import signal
 import shutil
 import threading
 import re
-import tempfile
 import urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
@@ -63,18 +62,20 @@ bridge_event = threading.Event()
 
 
 def bridge_local_put(key, value):
+    """Stesso file, riempito di spazi: Klipper (temperature_host) tiene il file
+    aperto e lo rilegge col seek, quindi niente file nuovo + rename."""
     os.makedirs(BRIDGE_DATA, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=f".{key}.", dir=BRIDGE_DATA)
+    data = str(value).encode()
     try:
-        with os.fdopen(fd, "w") as f:
-            f.write(f"{value}\n")
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, os.path.join(BRIDGE_DATA, key))
-    except OSError:
+        fd = os.open(os.path.join(BRIDGE_DATA, key), os.O_RDWR | os.O_CREAT, 0o644)
         try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+            size = os.fstat(fd).st_size
+            buf = data + b" " * max(0, size - len(data) - 1) + b"\n"
+            os.pwrite(fd, buf, 0)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
 
 
 def creator_ip():
