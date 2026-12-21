@@ -41,6 +41,13 @@
     button:hover { background: var(--accent-hover); }
     .toast { text-align: center; font-size: 0.85rem; color: var(--ok); margin-top: 8px; min-height: 20px; }
     canvas { width: 100%; height: 150px; background: #0d1117; border-radius: 8px; border: 1px solid var(--border); }
+    .live-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap; }
+    .live-ctrl { display:flex; gap:8px; }
+    select.mini { background:#0d1117; border:1px solid var(--border); color:var(--text); padding:5px 8px; border-radius:6px; font-size:0.85rem; }
+    .legend { display:flex; gap:16px; flex-wrap:wrap; margin-bottom:8px; font-size:0.85rem; color:var(--muted); }
+    .lg { display:flex; align-items:center; gap:6px; margin:0; cursor:pointer; color:var(--text); }
+    .lg input[type=color] { width:22px; height:22px; padding:0; border:none; background:none; cursor:pointer; }
+    .lg b { min-width:64px; }
     @media (max-width: 560px) { .grid-stats, .form-grid { grid-template-columns: 1fr; } }
   </style>
 </head>
@@ -75,7 +82,33 @@
     </div>
 
     <div class="card">
-      <div class="stat-label" style="margin-bottom:8px;">Anteprima Curva a Gradini (Temperatura → PWM)</div>
+      <div class="live-head">
+        <div class="stat-label" style="margin:0;">Andamento nel tempo</div>
+        <div class="live-ctrl">
+          <select id="liveWindow" class="mini">
+            <option value="120">2 min</option>
+            <option value="300" selected>5 min</option>
+            <option value="600">10 min</option>
+            <option value="1800">30 min</option>
+          </select>
+          <select id="liveStyle" class="mini">
+            <option value="smooth">Curva morbida</option>
+            <option value="line">Linea</option>
+            <option value="step">Gradini</option>
+            <option value="area">Area</option>
+          </select>
+        </div>
+      </div>
+      <div class="legend">
+        <label class="lg"><input type="checkbox" id="showTemp" checked><input type="color" id="colTemp" value="#f0883e"> Temp <b id="lgTemp">--</b></label>
+        <label class="lg"><input type="checkbox" id="showPwm" checked><input type="color" id="colPwm" value="#2f81f7"> PWM <b id="lgPwm">--</b></label>
+        <label class="lg"><input type="checkbox" id="showRpm" checked><input type="color" id="colRpm" value="#3fb950"> RPM <b id="lgRpm">--</b></label>
+      </div>
+      <canvas id="liveCanvas" style="height:220px;"></canvas>
+    </div>
+
+    <div class="card">
+      <div class="stat-label" style="margin-bottom:8px;">Curva ventola: temperatura (asse X) → PWM (asse Y). Il punto è la situazione attuale</div>
       <canvas id="curveCanvas" width="680" height="150"></canvas>
     </div>
 
@@ -96,6 +129,15 @@
         <div>
           <label for="max_pwm_pct">PWM Massimo (%)</label>
           <input type="number" id="max_pwm_pct" step="1" min="10" max="100" />
+        </div>
+        <div>
+          <label for="curve_gamma">Forma della curva</label>
+          <select id="curve_gamma" style="width:100%; background:#0d1117; border:1px solid var(--border); color:var(--text); padding:8px 10px; border-radius:6px; font-size:0.95rem;">
+            <option value="1">Lineare (sale costante)</option>
+            <option value="1.5">Leggera</option>
+            <option value="2">Morbida (default)</option>
+            <option value="3">Molto morbida (silenziosa)</option>
+          </select>
         </div>
         <div>
           <label for="pwm_step_pct">Step di intervento PWM (%)</label>
@@ -207,6 +249,7 @@
       const pMin = parseInt(document.getElementById("min_pwm_pct").value) || 25;
       const pMax = Math.max(pMin, parseInt(document.getElementById("max_pwm_pct").value) || 100);
       const step = Math.max(1, parseInt(document.getElementById("pwm_step_pct").value) || 5);
+      const gamma = parseFloat(document.getElementById("curve_gamma").value) || 2;
 
       const xStart = 30, xEnd = w - 20, yBottom = h - 20, yTop = 15;
       const minScaleT = Math.max(20, tMin - 10);
@@ -227,7 +270,7 @@
         if (t >= tMin) {
           if (t >= tMax) pct = pMax;
           else {
-            const raw = pMin + ((t - tMin) / (tMax - tMin)) * (pMax - pMin);
+            const raw = pMin + Math.pow((t - tMin) / (tMax - tMin), gamma) * (pMax - pMin);
             pct = Math.max(pMin, Math.min(pMax, Math.round(raw / step) * step));
           }
         }
@@ -238,13 +281,157 @@
       }
       ctx.stroke();
 
-      ctx.fillStyle = "#8b949e";
+      const xOf = t => xStart + ((t - minScaleT) / (maxScaleT - minScaleT)) * (xEnd - xStart);
       ctx.font = "11px sans-serif";
+      // soglie da configurazione
+      [[tMin, "min " + tMin + "°"], [tMax, "max " + tMax + "°"]].forEach(([t, lab]) => {
+        const x = xOf(t);
+        ctx.strokeStyle = "#8b949e"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(x, yTop); ctx.lineTo(x, yBottom); ctx.stroke(); ctx.setLineDash([]);
+        ctx.fillStyle = "#8b949e"; ctx.fillText(lab, x + 3, yTop + 10);
+      });
+      // punto attuale
+      if (window.__lastTel) {
+        const t = Math.max(minScaleT, Math.min(maxScaleT, window.__lastTel.cpu_temp));
+        const x = xOf(t), y = yBottom - (window.__lastTel.pwm_pct / 100) * (yBottom - yTop);
+        ctx.fillStyle = "#f0883e";
+        ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+        ctx.fillText(`${window.__lastTel.cpu_temp.toFixed(1)}° → ${window.__lastTel.pwm_pct}%`, Math.min(x + 8, xEnd - 90), Math.max(y - 8, yTop + 22));
+      }
+      ctx.fillStyle = "#8b949e";
       ctx.fillText(`${minScaleT}°C`, xStart, h - 5);
       ctx.fillText(`${maxScaleT}°C`, xEnd - 30, h - 5);
       ctx.fillText("100%", 2, yTop + 5);
       ctx.fillText("0%", 8, yBottom);
     }
+
+    // ------------------------------------------------ grafico dal vivo
+    const LIVE_KEYS = ["showTemp", "showPwm", "showRpm", "colTemp", "colPwm", "colRpm", "liveWindow", "liveStyle"];
+    let liveRows = [];
+    function livePrefsLoad() {
+      try {
+        const p = JSON.parse(localStorage.getItem("opiFanLive") || "{}");
+        LIVE_KEYS.forEach(k => {
+          if (p[k] === undefined) return;
+          const el = document.getElementById(k);
+          if (el.type === "checkbox") el.checked = !!p[k]; else el.value = p[k];
+        });
+      } catch (e) {}
+    }
+    function livePrefsSave() {
+      try {
+        const p = {};
+        LIVE_KEYS.forEach(k => { const el = document.getElementById(k); p[k] = el.type === "checkbox" ? el.checked : el.value; });
+        localStorage.setItem("opiFanLive", JSON.stringify(p));
+      } catch (e) {}
+    }
+    function tracePath(ctx, pts, style) {
+      if (!pts.length) return;
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) {
+        const [x, y] = pts[i], [px, py] = pts[i - 1];
+        if (style === "step") { ctx.lineTo(x, py); ctx.lineTo(x, y); }
+        else if (style === "smooth") { const mx = (px + x) / 2; ctx.bezierCurveTo(mx, py, mx, y, x, y); }
+        else ctx.lineTo(x, y);
+      }
+    }
+    function drawLive() {
+      const canvas = document.getElementById("liveCanvas");
+      const dpr = window.devicePixelRatio || 1;
+      const cw = canvas.clientWidth, ch = canvas.clientHeight;
+      if (canvas.width !== Math.round(cw * dpr) || canvas.height !== Math.round(ch * dpr)) {
+        canvas.width = Math.round(cw * dpr); canvas.height = Math.round(ch * dpr);
+      }
+      const ctx = canvas.getContext("2d");
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, cw, ch);
+      const L = 44, R = 44, T = 12, B = 22, W = cw - L - R, H = ch - T - B;
+      const win = parseInt(document.getElementById("liveWindow").value) || 300;
+      const style = document.getElementById("liveStyle").value;
+      const now = Date.now() / 1000, t0 = now - win;
+      const rows = liveRows.filter(r => r[0] >= t0 - 5);
+      const cfg = window.__lastCfg || {};
+      const tMin = parseFloat(cfg.temp_min ?? 30), tMax = parseFloat(cfg.temp_max ?? 70);
+      const temps = rows.map(r => r[1]);
+      const lo = Math.floor(Math.min(tMin - 5, ...temps) / 5) * 5;
+      let hi = Math.ceil(Math.max(tMax + 5, ...temps) / 5) * 5;
+      hi = lo + Math.ceil((hi - lo) / 20) * 20;  // 4 tacche da numeri tondi
+      const rpms = rows.map(r => r[3] || 0);
+      const rpmTop = Math.max(1000, Math.ceil(Math.max(0, ...rpms) * 1.1 / 500) * 500);
+      const X = t => L + (t - t0) / win * W;
+      const Y = (v, a, b) => T + H - (v - a) / (b - a) * H;
+
+      // griglia + assi
+      ctx.font = "11px sans-serif"; ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = T + H * i / 4;
+        ctx.strokeStyle = "#21262d"; ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + W, y); ctx.stroke();
+        ctx.fillStyle = document.getElementById("colTemp").value;
+        ctx.textAlign = "right"; ctx.fillText((hi - (hi - lo) * i / 4).toFixed(0) + "°", L - 6, y + 4);
+        ctx.fillStyle = document.getElementById("colPwm").value;
+        ctx.textAlign = "left"; ctx.fillText((100 - 25 * i) + "%", L + W + 6, y + 4);
+      }
+      ctx.fillStyle = document.getElementById("colRpm").value; ctx.textAlign = "right";
+      ctx.fillText(rpmTop + " rpm", L + W - 4, T + 12);
+      ctx.fillStyle = "#8b949e"; ctx.textAlign = "center";
+      for (let i = 0; i <= 4; i++) {
+        const sec = win * (1 - i / 4), x = L + W * i / 4;
+        ctx.fillText(i === 4 ? "ora" : "-" + (sec >= 60 ? (sec / 60).toFixed(sec % 60 ? 1 : 0) + "m" : sec + "s"), x, ch - 6);
+      }
+      ctx.textAlign = "left";
+
+      // soglie temperatura da configurazione
+      if (document.getElementById("showTemp").checked) {
+        [[tMin, "min"], [tMax, "max"]].forEach(([t, lab]) => {
+          const y = Y(t, lo, hi);
+          ctx.strokeStyle = document.getElementById("colTemp").value; ctx.globalAlpha = 0.5; ctx.setLineDash([5, 5]);
+          ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + W, y); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
+          ctx.fillStyle = document.getElementById("colTemp").value; ctx.fillText(lab + " " + t + "°", L + 4, y - 3);
+        });
+      }
+
+      // linee
+      ctx.save(); ctx.beginPath(); ctx.rect(L, T, W, H); ctx.clip();
+      const series = [
+        ["showTemp", "colTemp", r => r[1], lo, hi],
+        ["showPwm", "colPwm", r => r[2], 0, 100],
+        ["showRpm", "colRpm", r => r[3], 0, rpmTop],
+      ];
+      for (const [show, col, get, a, b] of series) {
+        if (!document.getElementById(show).checked) continue;
+        const pts = rows.filter(r => get(r) !== null && get(r) !== undefined).map(r => [X(r[0]), Y(get(r), a, b)]);
+        if (pts.length < 2) continue;
+        const color = document.getElementById(col).value;
+        if (style === "area") {
+          ctx.beginPath(); tracePath(ctx, pts, "line");
+          ctx.lineTo(pts[pts.length - 1][0], T + H); ctx.lineTo(pts[0][0], T + H); ctx.closePath();
+          ctx.fillStyle = color; ctx.globalAlpha = 0.15; ctx.fill(); ctx.globalAlpha = 1;
+        }
+        ctx.beginPath(); tracePath(ctx, pts, style === "area" ? "line" : style);
+        ctx.strokeStyle = color; ctx.lineWidth = 2; ctx.stroke();
+        const [lx, ly] = pts[pts.length - 1];
+        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
+
+      const last = rows[rows.length - 1];
+      document.getElementById("lgTemp").textContent = last ? last[1].toFixed(1) + " °C" : "--";
+      document.getElementById("lgPwm").textContent = last ? last[2] + " %" : "--";
+      document.getElementById("lgRpm").textContent = last && last[3] !== null ? last[3] + " rpm" : "--";
+    }
+    async function fetchHistory() {
+      try {
+        const res = await fetch("/api/history");
+        liveRows = (await res.json()).history || [];
+        drawLive();
+      } catch (e) {}
+    }
+    LIVE_KEYS.forEach(k => document.getElementById(k).addEventListener("input", () => { livePrefsSave(); drawLive(); }));
+    LIVE_KEYS.forEach(k => document.getElementById(k).addEventListener("change", () => { livePrefsSave(); drawLive(); }));
+    window.addEventListener("resize", drawLive);
+    livePrefsLoad();
+    fetchHistory();
+    setInterval(fetchHistory, 2000);
 
     async function fetchStatus() {
       try {
@@ -252,6 +439,7 @@
         const data = await res.json();
         const tel = data.telemetry;
         const cfg = data.config;
+        window.__lastTel = tel; window.__lastCfg = cfg;
 
         document.getElementById("cpuTemp").textContent = `${tel.cpu_temp.toFixed(1)} °C`;
         document.getElementById("pwmPct").textContent = `${tel.pwm_pct} %`;
@@ -275,6 +463,8 @@
           fsel.value = String(cfg.pwm_frequency_hz);
           if (fsel.value === "") fsel.value = "25000";  // valore sconosciuto -> 4 fili
           document.getElementById("pwm_inverted").checked = cfg.pwm_inverted !== false;
+          document.getElementById("curve_gamma").value = String(cfg.curve_gamma ?? 2);
+          if (document.getElementById("curve_gamma").value === "") document.getElementById("curve_gamma").value = "2";
           document.getElementById("tach_enabled").checked = cfg.tach_enabled !== false;
           document.getElementById("tach_line").value = cfg.tach_line ?? 37;
           document.getElementById("tach_ppr").value = cfg.tach_ppr ?? 2;
@@ -284,8 +474,8 @@
           document.getElementById("manualValLabel").textContent = `${cfg.manual_pwm_pct}%`;
           document.getElementById("manualBox").style.display = cfg.manual_override ? "block" : "none";
           initialized = true;
-          drawCurve();
         }
+        drawCurve();
       } catch (e) {}
     }
 
@@ -301,6 +491,7 @@
         startup_boost_ms: parseInt(document.getElementById("startup_boost_ms").value),
         pwm_inverted: document.getElementById("pwm_inverted").checked,
         tach_enabled: document.getElementById("tach_enabled").checked,
+        curve_gamma: parseFloat(document.getElementById("curve_gamma").value),
         tach_line: parseInt(document.getElementById("tach_line").value),
         tach_ppr: parseInt(document.getElementById("tach_ppr").value),
         manual_override: document.getElementById("manual_override").checked,
@@ -332,8 +523,9 @@
     document.getElementById("manual_pwm_pct").addEventListener("input", (e) => {
       document.getElementById("manualValLabel").textContent = `${e.target.value}%`;
     });
-    ["temp_min", "temp_max", "min_pwm_pct", "max_pwm_pct", "pwm_step_pct"].forEach(id => {
+    ["temp_min", "temp_max", "min_pwm_pct", "max_pwm_pct", "pwm_step_pct", "curve_gamma"].forEach(id => {
       document.getElementById(id).addEventListener("input", drawCurve);
+      document.getElementById(id).addEventListener("change", drawCurve);
     });
 
     fetchStatus();

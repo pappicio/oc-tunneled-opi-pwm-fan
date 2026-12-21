@@ -7,6 +7,7 @@ import time
 import signal
 import shutil
 import threading
+import collections
 import re
 import urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
@@ -44,7 +45,8 @@ DEFAULT_CONFIG = {
     "tach_line": 37,
     "tach_ppr": 2,
     "stall_alarm_s": 5,
-    "bridge_enabled": True
+    "bridge_enabled": True,
+    "curve_gamma": 2.0
 }
 
 startup_boost_until = 0.0
@@ -135,6 +137,8 @@ telemetry = {
     "fan_stall": False
 }
 running = True
+# storico per il grafico: (epoch, temp, pwm%, rpm) a ogni ciclo, ~30 min a 2 s
+history = collections.deque(maxlen=900)
 
 
 def load_config():
@@ -350,7 +354,12 @@ def compute_pwm_pct(temp, cfg, currently_active):
         raw_pct = max_pct
     else:
         ratio = (temp - t_min) / (t_max - t_min)
-        raw_pct = min_pct + ratio * (max_pct - min_pct)
+        # curva: 1 = retta, 2 = morbida (sale piano e accelera vicino a temp_max), 3 = molto morbida
+        try:
+            gamma = max(0.5, min(4.0, float(cfg.get("curve_gamma", 2.0))))
+        except (TypeError, ValueError):
+            gamma = 2.0
+        raw_pct = min_pct + (ratio ** gamma) * (max_pct - min_pct)
 
     stepped_pct = round(raw_pct / step) * step
     stepped_pct = max(min_pct, min(max_pct, int(stepped_pct)))
@@ -422,6 +431,7 @@ def pwm_loop():
             telemetry["rpm"] = rpm
             telemetry["tach_status"] = tach.status
             telemetry["fan_stall"] = stall
+            history.append((round(time.time(), 1), temp, pct, rpm))
             if rpm is not None:
                 bridge_latest["sbc_fan_rpm"] = rpm * 1000
                 bridge_latest["sbc_fan_stall"] = 1000 if stall else 0
@@ -457,6 +467,10 @@ class WebHandler(BaseHTTPRequestHandler):
                 self.wfile.write(content)
             except Exception as e:
                 self._send_json({"error": str(e)}, 500)
+        elif self.path == "/api/history":
+            with state_lock:
+                rows = list(history)
+            self._send_json({"history": rows})
         elif self.path == "/api/status":
             with state_lock:
                 payload = {
