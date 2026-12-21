@@ -10,7 +10,10 @@ import threading
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
+# Default nel repo (mai scritto); config utente fuori dal repo, cosi' git resta pulito
+DEFAULTS_FILE = os.path.join(BASE_DIR, "config.json")
+CONFIG_DIR = os.path.expanduser("~/printer_data/config")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "opi-pwm-fan.json")
 WEB_INDEX = os.path.join(BASE_DIR, "web", "index.html")
 
 PWM_CHIP = "/sys/class/pwm/pwmchip0"
@@ -61,30 +64,30 @@ running = True
 
 def load_config():
     global config
-    if os.path.exists(CONFIG_FILE):
-        try:
-            with open(CONFIG_FILE, "r") as f:
-                loaded = json.load(f)
-                config.update(loaded)
-            # Solo due modi: 4 fili (25 kHz, priorita') o 2 fili (20 Hz). Altro -> 4 fili.
+    # 1) default del repo, 2) sopra il config utente (se manca, lo crea dai default)
+    for path in (DEFAULTS_FILE, CONFIG_FILE):
+        if os.path.exists(path):
             try:
-                f = int(config.get("pwm_frequency_hz") or 0)
-            except Exception:
-                f = 0
-            config["pwm_frequency_hz"] = 20 if f == 20 else DEFAULT_FREQUENCY_HZ
-            for k, v in DEFAULT_CONFIG.items():
-                config.setdefault(k, v)
-            for k in ("off_duty_ns", "active_duty_ns"):
-                config.pop(k, None)
-            save_config()
-        except Exception as e:
-            print(f"[WARN] Errore lettura config.json, uso default: {e}", flush=True)
-    else:
-        save_config()
+                with open(path, "r") as f:
+                    config.update(json.load(f))
+            except Exception as e:
+                print(f"[WARN] Errore lettura {path}: {e}", flush=True)
+    # Solo due modi: 4 fili (25 kHz, priorita') o 2 fili (20 Hz). Altro -> 4 fili.
+    try:
+        f = int(config.get("pwm_frequency_hz") or 0)
+    except Exception:
+        f = 0
+    config["pwm_frequency_hz"] = 20 if f == 20 else DEFAULT_FREQUENCY_HZ
+    for k, v in DEFAULT_CONFIG.items():
+        config.setdefault(k, v)
+    for k in ("off_duty_ns", "active_duty_ns"):
+        config.pop(k, None)
+    save_config()
 
 
 def save_config():
     try:
+        os.makedirs(CONFIG_DIR, exist_ok=True)
         with open(CONFIG_FILE, "w") as f:
             json.dump(config, f, indent=2)
     except Exception as e:
