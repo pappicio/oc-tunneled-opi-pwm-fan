@@ -37,3 +37,15 @@ sensor_path: /usr/data/opencreator/bridge/data/sbc_fan_rpm
 
 Mainsail lo mostra come "°C": il numero sono gli RPM. Il file deve esistere prima che Klipper parta: viene creato al primo invio e resta (la bacheca non e' in /tmp).
 Per disattivare l'invio: `"bridge_enabled": false` in `opi-pwm-fan.json`.
+
+## Install/update: sensori in Klipper (1.6.0)
+
+Una tantum e idempotente (`bin/klipper_sensors.sh`), fa solo quello che manca:
+
+- SBC (locale, `~/printer_data/config`) e Creator (via SSH, chiede utente/porta/password una volta; default `opencreator`, porta 22)
+- crea `my-printer.cfg` se manca
+- aggiunge `[include my-printer.cfg]` in `printer.cfg` prima del blocco `#*#` se manca
+- aggiunge `[temperature_sensor OrangePi3W_mcu]` e `[temperature_sensor OrangePi3W_fan_rpm]` se mancano, tra `# BEGIN opi-pwm-fan` / `# END opi-pwm-fan`
+- backup `.bak.opi-fan-<data>` prima di ogni modifica, crea i file dei sensori se mancano, riavvia Klipper solo se ha cambiato qualcosa e solo se Moonraker risponde
+
+Se la Creator non risponde o manca il terminale, la salta: basta rifare l'update.
