@@ -18,4 +18,4 @@ if command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/opi-pwm-perm
     sudo systemctl daemon-reload 2>/dev/null || true
 fi
 
-echo "Disinstallazione opi-pwm-fan completata."
+echo "opi-pwm-fan uninstall completed."
