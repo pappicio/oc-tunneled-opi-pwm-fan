@@ -290,7 +290,9 @@
         const x = xOf(t);
         ctx.strokeStyle = "#8b949e"; ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(x, yTop); ctx.lineTo(x, yBottom); ctx.stroke(); ctx.setLineDash([]);
-        ctx.fillStyle = "#8b949e"; ctx.fillText(lab, x + 3, yTop + 10);
+      });
+      [[tMin, "min " + tMin + "°"], [tMax, "max " + tMax + "°"]].forEach(([t, lab]) => {
+        boldLabel(ctx, lab, xOf(t) + 4, yTop + 13);
       });
       // punto attuale
       if (window.__lastTel) {
@@ -310,6 +312,17 @@
       ctx.fillText(`${maxScaleT}°C`, xEnd - 30, h - 5);
       ctx.fillText("100%", 2, yTop + 5);
       ctx.fillText("0%", 8, yBottom);
+    }
+
+    // etichette min/max: arancio chiaro, grassetto 13px, bordo scuro per staccarsi dalle linee
+    const LABEL_COLOR = "#ffb86c";
+    function boldLabel(ctx, text, x, y) {
+      ctx.save();
+      ctx.font = "bold 13px sans-serif";
+      ctx.lineWidth = 3; ctx.strokeStyle = "#0d1117"; ctx.lineJoin = "round";
+      ctx.strokeText(text, x, y);
+      ctx.fillStyle = LABEL_COLOR; ctx.fillText(text, x, y);
+      ctx.restore();
     }
 
     // ------------------------------------------------ grafico dal vivo
@@ -393,7 +406,6 @@
           const y = Y(t, lo, hi);
           ctx.strokeStyle = document.getElementById("colTemp").value; ctx.globalAlpha = 0.5; ctx.setLineDash([5, 5]);
           ctx.beginPath(); ctx.moveTo(L, y); ctx.lineTo(L + W, y); ctx.stroke(); ctx.setLineDash([]); ctx.globalAlpha = 1;
-          ctx.fillStyle = document.getElementById("colTemp").value; ctx.fillText(lab + " " + t + "°", L + 4, y - 3);
         });
       }
 
@@ -420,6 +432,12 @@
         ctx.fillStyle = color; ctx.beginPath(); ctx.arc(lx, ly, 3.5, 0, Math.PI * 2); ctx.fill();
       }
       ctx.restore();
+
+      if (document.getElementById("showTemp").checked) {
+        [[tMin, "min"], [tMax, "max"]].forEach(([t, lab]) => {
+          boldLabel(ctx, lab + " " + t + "°", L + 6, Y(t, lo, hi) - 5);
+        });
+      }
 
       const last = rows[rows.length - 1];
       document.getElementById("lgTemp").textContent = last ? last[1].toFixed(1) + " °C" : "--";

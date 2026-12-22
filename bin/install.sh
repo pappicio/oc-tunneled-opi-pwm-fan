@@ -6,6 +6,12 @@ PREP_SCRIPT="$PLUGIN_DIR/bin/pwm_prepare.sh"
 SUDOERS_FILE="/etc/sudoers.d/opi-pwm-fan"
 TARGET_USER="${SUDO_USER:-$USER}"
 
+# chmod below must not show up as local changes: otherwise the next "git pull" of
+# oc-plugin update fails ("local changes would be overwritten")
+if [ -d "$PLUGIN_DIR/.git" ] && command -v git >/dev/null 2>&1; then
+    git -C "$PLUGIN_DIR" config core.fileMode false || true
+fi
+
 chmod +x "$PLUGIN_DIR/bin/fan_daemon.py"
 if [ -f "$PREP_SCRIPT" ]; then
     chmod +x "$PREP_SCRIPT"
