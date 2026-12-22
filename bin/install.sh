@@ -45,10 +45,11 @@ TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 
 echo ""
 echo "[INFO] Sensori Klipper sull'SBC (tunneled)..."
+{ : > /dev/tty; } 2>/dev/null && OUT=/dev/tty || OUT=/dev/null
 if [ "$(id -un)" = "$TARGET_USER" ]; then
-    sh "$SENSORS" "$TARGET_HOME/printer_data/config" "" "$TARGET_HOME/printer_data/bridge/data/sbc_fan_rpm" || true
+    sh "$SENSORS" "$TARGET_HOME/printer_data/config" "" "$TARGET_HOME/printer_data/bridge/data/sbc_fan_rpm" 2>&1 | tee -a "$OUT" || true
 else
-    sudo -u "$TARGET_USER" sh "$SENSORS" "$TARGET_HOME/printer_data/config" "" "$TARGET_HOME/printer_data/bridge/data/sbc_fan_rpm" || true
+    sudo -u "$TARGET_USER" sh "$SENSORS" "$TARGET_HOME/printer_data/config" "" "$TARGET_HOME/printer_data/bridge/data/sbc_fan_rpm" 2>&1 | tee -a "$OUT" || true
 fi
 
 echo ""
@@ -59,25 +60,33 @@ CACHE="$TARGET_HOME/printer_data/bridge/data/creator_ip"
 if [ -z "$CREATOR_IP" ] && [ -f "$TARGET_HOME/printer_data/config/config.json" ]; then
     CREATOR_IP=$(sed -n 's/.*"creator_ip"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TARGET_HOME/printer_data/config/config.json" | head -n1)
 fi
-if [ -z "$CREATOR_IP" ]; then
-    echo "[WARN] IP della Creator sconosciuto (serve oc-tunneled-mode-monitor): salto la Creator."
-elif [ ! -t 0 ] && [ ! -r /dev/tty ]; then
-    echo "[WARN] Nessun terminale per la password SSH: salto la Creator (rifai install/update da terminale)."
+# Le domande vanno scritte direttamente sul terminale: oc-plugin raccoglie l'uscita
+# normale dello script e la mostra solo dopo, quindi un printf su stdout non si vede.
+ask() { # testo default -> risposta in $REPLY
+    printf "%s [%s]: " "$1" "$2" > /dev/tty
+    read -r REPLY < /dev/tty || REPLY=""
+    [ -n "$REPLY" ] || REPLY="$2"
+}
+if ! { : > /dev/tty; } 2>/dev/null; then
+    echo "[WARN] Nessun terminale per le domande SSH: salto la Creator (rifai l'update da terminale)."
 else
-    printf "Configuro i sensori anche sulla Creator %s via SSH? [S/n] " "$CREATOR_IP"
-    read -r ans < /dev/tty || ans=n
-    case "$ans" in
+    echo "" > /dev/tty
+    echo "=== Sensori Klipper sulla Creator (SoC), via SSH ===" > /dev/tty
+    [ -n "$CREATOR_IP" ] && echo "IP della Creator trovato: $CREATOR_IP" > /dev/tty
+    ask "Configurare anche la Creator? (s/n)" "s"
+    case "$REPLY" in
         n|N|no|NO) echo "[INFO] Creator saltata.";;
         *)
-            printf "Utente SSH Creator [opencreator]: "; read -r SSH_USER < /dev/tty || SSH_USER=""
-            printf "Porta SSH Creator [22]: "; read -r SSH_PORT < /dev/tty || SSH_PORT=""
-            SSH_USER=${SSH_USER:-opencreator}; SSH_PORT=${SSH_PORT:-22}
+            ask "IP della Creator" "${CREATOR_IP:-192.168.1.194}"; CREATOR_IP=$REPLY
+            ask "Utente SSH" "opencreator"; SSH_USER=$REPLY
+            ask "Porta SSH" "22"; SSH_PORT=$REPLY
+            echo "Ora ssh chiede la password di $SSH_USER@$CREATOR_IP (una volta sola)." > /dev/tty
             BD=/usr/data/opencreator/bridge/data
             if ssh -p "$SSH_PORT" -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
-                   "$SSH_USER@$CREATOR_IP" sh -s -- /usr/data/opencreator/klipper/config "$BD/sbc_temp" "$BD/sbc_fan_rpm" < "$SENSORS"; then
-                echo "[INFO] Creator: fatto."
+                   "$SSH_USER@$CREATOR_IP" sh -s -- /usr/data/opencreator/klipper/config "$BD/sbc_temp" "$BD/sbc_fan_rpm" < "$SENSORS" > /dev/tty 2>&1; then
+                echo "[INFO] Creator: fatto." | tee /dev/tty
             else
-                echo "[WARN] Creator: SSH non riuscito, sensori non configurati (rifai l'update quando la Creator risponde)."
+                echo "[WARN] Creator: SSH non riuscito, sensori non configurati (rifai l'update)." | tee /dev/tty
             fi;;
     esac
 fi
