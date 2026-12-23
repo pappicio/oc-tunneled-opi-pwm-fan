@@ -9,6 +9,7 @@ import shutil
 import threading
 import collections
 import re
+import traceback
 import urllib.request
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
@@ -353,7 +354,9 @@ def compute_pwm_pct(temp, cfg, currently_active):
     if temp >= t_max:
         raw_pct = max_pct
     else:
-        ratio = (temp - t_min) / (t_max - t_min)
+        # Nella fascia di isteresi temp < t_min: senza max() la potenza con gamma
+        # non intero darebbe un numero complesso (crash del ciclo).
+        ratio = max(0.0, (temp - t_min) / (t_max - t_min))
         # curva: 1 = retta, 2 = morbida (sale piano e accelera vicino a temp_max), 3 = molto morbida
         try:
             gamma = max(0.5, min(4.0, float(cfg.get("curve_gamma", 2.0))))
@@ -441,6 +444,32 @@ def pwm_loop():
         poll = max(0.5, float(cfg.get("poll_interval", 2.0)))
         remaining = startup_boost_until - time.monotonic()
         time.sleep(min(poll, remaining) if remaining > 0 else poll)
+
+
+def pwm_supervisor():
+    """Il controllo ventola non deve mai morire: su errore lo scrive nel log,
+    mette la ventola al 100% e riavvia il ciclo dopo 5 s."""
+    while running:
+        try:
+            pwm_loop()
+        except Exception:
+            if not running:
+                return
+            print("[ERR] Ciclo ventola interrotto, 100% di sicurezza e riavvio tra 5 s:\n"
+                  + traceback.format_exc(), flush=True)
+            try:
+                with state_lock:
+                    cfg = config.copy()
+                period_ns = get_period_ns(cfg)
+                duty_ns = duty_for(100, period_ns, cfg)
+                apply_pwm_hw(period_ns, duty_ns, polarity_of(cfg))
+                with state_lock:
+                    telemetry.update(cpu_temp=read_cpu_temp(), pwm_pct=100, duty_ns=duty_ns,
+                                     period_ns=period_ns, fan_active=True, mode="ERRORE",
+                                     rpm=None, fan_stall=False)
+            except Exception:
+                traceback.print_exc()
+            time.sleep(5)
 
 
 class WebHandler(BaseHTTPRequestHandler):
@@ -538,7 +567,7 @@ def main():
     with state_lock:
         startup_boost_until = time.monotonic() + max(100, min(3000, int(config.get("startup_boost_ms", 1000)))) / 1000.0
 
-    t = threading.Thread(target=pwm_loop, daemon=True)
+    t = threading.Thread(target=pwm_supervisor, daemon=True)
     t.start()
     threading.Thread(target=bridge_loop, name="bridge", daemon=True).start()
 
