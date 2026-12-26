@@ -41,6 +41,11 @@ if ! command -v gpiomon >/dev/null 2>&1; then
     sudo apt-get install -y gpiod >/dev/null 2>&1 || echo "[WARN] Install it manually: sudo apt install gpiod"
 fi
 
+OC_PEER_OUT="$(mktemp 2>/dev/null || echo "/tmp/oc-peer.$$")"; export OC_PEER_OUT    # its answers, for the SBC step below
+# Other side (SoC / SBC), mDNS, API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
+sh "$PLUGIN_DIR/scripts/oc-peer.sh" sbc "${1:-}" || true
+known() { sed -n "s/^$1=//p" "$OC_PEER_OUT" 2>/dev/null || true; }    # answers given to oc-peer.sh
+
 # ---------------------------------------------------------------- Klipper sensors
 # One-shot and idempotent, on the SBC (local) and the Creator (SSH): my-printer.cfg, include,
 # [temperature_sensor OrangePi3W_mcu] and [temperature_sensor OrangePi3W_fan_rpm].
@@ -60,9 +65,9 @@ fi
 
 echo ""
 echo "[INFO] Klipper sensors on the Creator (SoC), via SSH..."
-CREATOR_IP=""
+CREATOR_IP="$(known HOST)"
 CACHE="$TARGET_HOME/printer_data/bridge/data/creator_ip"
-[ -f "$CACHE" ] && CREATOR_IP=$(tr -d ' \n' < "$CACHE")
+[ -z "$CREATOR_IP" ] && [ -f "$CACHE" ] && CREATOR_IP=$(tr -d ' \n' < "$CACHE")
 if [ -z "$CREATOR_IP" ] && [ -f "$TARGET_HOME/printer_data/config/config.json" ]; then
     CREATOR_IP=$(sed -n 's/.*"creator_ip"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TARGET_HOME/printer_data/config/config.json" | head -n1)
 fi
@@ -83,9 +88,9 @@ else
     case "$REPLY" in
         n|N|no|NO) echo "[INFO] Creator skipped." | tee /dev/tty;;
         *)
-            ask "Creator IP" "${CREATOR_IP:-192.168.1.194}"; CREATOR_IP=$REPLY
-            ask "SSH user" "opencreator"; SSH_USER=$REPLY
-            ask "SSH port" "22"; SSH_PORT=$REPLY
+            [ -n "$(known HOST)" ] || { ask "Creator IP" "${CREATOR_IP:-192.168.1.194}"; CREATOR_IP=$REPLY; }
+            SSH_USER="$(known USER)"; [ -n "$SSH_USER" ] || { ask "SSH user" "opencreator"; SSH_USER=$REPLY; }
+            SSH_PORT="$(known PORT)"; [ -n "$SSH_PORT" ] || { ask "SSH port" "22"; SSH_PORT=$REPLY; }
             echo "ssh will now ask for the password of $SSH_USER@$CREATOR_IP (only once)." > /dev/tty
             BD=/usr/data/opencreator/bridge/data
             if ssh -p "$SSH_PORT" -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
@@ -97,5 +102,6 @@ else
     esac
 fi
 
+rm -f "$OC_PEER_OUT"
 echo ""
 echo "opi-pwm-fan installation completed."
