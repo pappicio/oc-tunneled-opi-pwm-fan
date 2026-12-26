@@ -12,10 +12,6 @@ if [ -d "$PLUGIN_DIR/.git" ] && command -v git >/dev/null 2>&1; then
     git -C "$PLUGIN_DIR" config core.fileMode false || true
 fi
 
-chmod +x "$PLUGIN_DIR/bin/fan_daemon.py"
-if [ -f "$PREP_SCRIPT" ]; then
-    chmod +x "$PREP_SCRIPT"
-fi
 
 if command -v sudo >/dev/null 2>&1 && [ -f "$PREP_SCRIPT" ]; then
     TMP_SUDO="$(mktemp)"
@@ -50,7 +46,6 @@ known() { sed -n "s/^$1=//p" "$OC_PEER_OUT" 2>/dev/null || true; }    # answers 
 # One-shot and idempotent, on the SBC (local) and the Creator (SSH): my-printer.cfg, include,
 # [temperature_sensor OrangePi3W_mcu] and [temperature_sensor OrangePi3W_fan_rpm].
 SENSORS="$PLUGIN_DIR/bin/klipper_sensors.sh"
-chmod +x "$SENSORS"
 TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 [ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
 
