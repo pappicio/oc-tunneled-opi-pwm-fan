@@ -1,23 +1,123 @@
 # Orange Pi PWM Fan Controller (oc-tunneled-opi-pwm-fan)
 
-Ventola PWM 4 fili (25 kHz, es. Noctua) o 2 fili via MOSFET (20 Hz) sull'Orange Pi Zero 3W, con contagiri e pagina web su porta 8099.
+<img src="https://repository-images.githubusercontent.com/1497268215/dc233321-1c2d-4a16-ac6c-bdec8441361d" alt="Web page of the fan controller" width="700">
 
-- PWM: `pwmchip0/pwm0` (GPIO7), polarita' invertibile da pagina
-- Contagiri: filo verde su PB5 = `gpiochip0` linea 37, pull-up interno, 2 impulsi/giro (serve `gpiod`)
-- Allarme "VENTOLA FERMA" se PWM > 0 e 0 RPM per 5 s
-- Impostazioni utente in `~/printer_data/config/opi-pwm-fan.json` (il `config.json` del repo sono solo i default)
+OpenCreator plugin for **tunneled mode**: it cools the SBC that runs Klipper with a PWM fan that follows the CPU temperature, with a web page on **port 8099**:
 
-## Dati per Klipper (bridge SBC <-> Creator)
+`http://opencreatorsbc.local:8099/`
 
-Ogni ciclo il plugin scrive sulla bacheca del bridge (richiede api-server >= 1.17.0 e oc-tunneled-mode-monitor >= 2.4.0):
+- **4-wire fan with tachometer: recommended**, for example a **Noctua 5V PWM**. 25 kHz, silent, real RPM and an alarm if the fan stops.
+- **2-wire fan through a MOSFET**: works too, at 20 Hz. No RPM and no alarm.
 
-| chiave | valore (millesimi) |
+Made and tested on the **Orange Pi Zero 3W**. The wiring below is the same for any board; for a Raspberry Pi or others read [Other boards](#other-boards) first.
+
+## Features
+
+- Automatic curve: start and full speed temperature, minimum and maximum power, hysteresis, smooth or straight curve
+- Manual speed for tests, full speed boost at start
+- Temperature, power and RPM chart
+- **Fan stopped** alarm: power on but 0 RPM for 5 seconds
+- If the control loop fails, the fan goes to 100%
+- RPM in Klipper and Mainsail, both on the SBC and on the Creator
+
+## Wiring
+
+**Turn the board off and unplug it first.** Check the pin numbers on the pinout of your own board: the position of the pins changes from board to board.
+
+![Wiring of a 4-wire and of a 2-wire fan](docs/wiring.svg)
+
+### 4 wires (recommended)
+
+| Fan wire (Noctua colours) | Goes to |
+|---|---|
+| 1 black, GND | GND |
+| 2 yellow, power | **5V**, for a 5V fan |
+| 3 green, tachometer | a free GPIO |
+| 4 blue, PWM | a GPIO with **hardware PWM** |
+
+- No resistors needed: a 3.3V signal is enough for the PWM wire, and the pull-up of the tachometer is the one inside the board.
+- Never bring 5V to a GPIO, and never 12V to the blue wire: it damages the fan.
+- 12V fan: power it from a 12V supply and connect the GND of that supply to the GND of the board.
+- Other brands can use other colours: follow the position in the connector.
+
+### 2 wires, through a MOSFET
+
+A GPIO cannot power a motor: it only switches the MOSFET.
+
+- **Logic level** N-channel MOSFET (for example IRLZ44N or AO3400): source to GND, drain to the black wire of the fan
+- 220 ohm between GPIO and gate, 10 kohm between gate and GND (fan off while the board starts)
+- Diode across the fan (for example 1N5819), with the stripe on the + side
+- In the web page choose `2 fili via MOSFET - 20 Hz` and turn the tachometer (`Contagiri`) off
+
+The web page is in Italian.
+
+## Install
+
+On the SBC:
+
+```sh
+oc-plugin install https://github.com/pappicio/oc-tunneled-opi-pwm-fan
+```
+
+On the Orange Pi Zero 3W the defaults are already right:
+
+| | |
+|---|---|
+| PWM | GPIO7, `pwmchip0/pwm0` |
+| Tachometer | PB5, `gpiochip0` line 37 |
+
+Your settings are in `~/printer_data/config/opi-pwm-fan.json`; the `config.json` of the repository only holds the defaults.
+
+## Other boards
+
+The plugin always uses **`/sys/class/pwm/pwmchip0/pwm0`**, and the tachometer line can be changed in the page. So another board works if:
+
+1. its hardware PWM is on and appears as `pwmchip0`, channel 0;
+2. your user can write there;
+3. you set the GPIO line of the tachometer.
+
+Check, before and after connecting the fan:
+
+```sh
+ls -l /sys/class/pwm/                    # pwmchip0 must be there
+gpiodetect; gpioinfo | less              # chips and lines, for the tachometer
+```
+
+On Orange Pi, Radxa and similar boards the PWM is usually turned on with an overlay (`armbian-config`, `orangepi-config`, `rsetup`).
+
+### Raspberry Pi (up to the 4, not tested)
+
+1. Add this to `/boot/firmware/config.txt` (`/boot/config.txt` on older systems) and reboot. It puts PWM channel 0 on GPIO18, physical pin 12:
+
+   ```
+   dtoverlay=pwm,pin=18,func=2
+   ```
+
+   The analog audio output uses the same PWM: do not use both.
+2. Blue wire to GPIO18 (pin 12), green to a free GPIO, for example GPIO24 (pin 18), power to 5V (pin 4), black to GND (pin 6).
+3. In the page set the tachometer line to `24`, the GPIO number.
+
+The Raspberry Pi 5 numbers its PWM channels in another way and already has its own fan connector: use that one.
+
+If you make it work on another board, open an issue with the model and the pins.
+
+## If it does not work
+
+- **Fan always at full speed**: the PWM signal does not arrive. Check the blue wire, and that `pwm0` exists in `/sys/class/pwm/pwmchip0/`.
+- **0 RPM but it spins**: wrong tachometer line, or `gpiomon` missing (`sudo apt install gpiod`).
+- **Wrong RPM**: check the pulses per turn, 2 for almost all fans.
+
+## Data for Klipper (bridge SBC <-> Creator)
+
+At every cycle the plugin writes on the bridge (needs api-server 1.17.0+ and oc-tunneled-mode-monitor 2.4.0+):
+
+| Key | Value (thousandths) |
 |---|---|
 | `sbc_fan_rpm` | RPM x 1000 |
 | `sbc_fan_pwm` | PWM % x 1000 |
-| `sbc_fan_stall` | 1000 = ferma, 0 = ok |
+| `sbc_fan_stall` | 1000 = stopped, 0 = ok |
 
-In locale sull'SBC (`~/printer_data/bridge/data/`) e sulla Creator (`/usr/data/opencreator/bridge/data/`), usando l'IP della Creator gia' risolto dal mode monitor.
+On the SBC in `~/printer_data/bridge/data/`, on the Creator in `/usr/data/opencreator/bridge/data/`, at the Creator IP already found by the mode monitor.
 
 Klipper **tunneled** (SBC, `my-printer.cfg`):
 
@@ -35,17 +135,21 @@ sensor_type: temperature_host
 sensor_path: /usr/data/opencreator/bridge/data/sbc_fan_rpm
 ```
 
-Mainsail lo mostra come "°C": il numero sono gli RPM. Il file deve esistere prima che Klipper parta: viene creato al primo invio e resta (la bacheca non e' in /tmp).
-Per disattivare l'invio: `"bridge_enabled": false` in `opi-pwm-fan.json`.
+Mainsail shows it in degrees: the number is the RPM. The file must exist before Klipper starts: it is created at the first sending and stays there. To turn the sending off: `"bridge_enabled": false` in `opi-pwm-fan.json`.
 
-## Install/update: sensori in Klipper (1.6.0)
+### What the installer does in Klipper
 
-Una tantum e idempotente (`bin/klipper_sensors.sh`), fa solo quello che manca:
+You do not have to write those sections by hand. `bin/klipper_sensors.sh` adds only what is missing, and can be run again safely:
 
-- SBC (locale, `~/printer_data/config`) e Creator (via SSH, chiede utente/porta/password una volta; default `opencreator`, porta 22)
-- crea `my-printer.cfg` se manca
-- aggiunge `[include my-printer.cfg]` in `printer.cfg` prima del blocco `#*#` se manca
-- aggiunge `[temperature_sensor OrangePi3W_mcu]` e `[temperature_sensor OrangePi3W_fan_rpm]` se mancano, tra `# BEGIN opi-pwm-fan` / `# END opi-pwm-fan`
-- backup `.bak.opi-fan-<data>` prima di ogni modifica, crea i file dei sensori se mancano, riavvia Klipper solo se ha cambiato qualcosa e solo se Moonraker risponde
+- on the SBC, and on the Creator over SSH (it asks user, port and password once; default `opencreator`, port 22)
+- creates `my-printer.cfg` if missing, and its include in `printer.cfg` before the `#*#` block
+- adds `[temperature_sensor OrangePi3W_mcu]` and `[temperature_sensor OrangePi3W_fan_rpm]`, between `# BEGIN opi-pwm-fan` and `# END opi-pwm-fan`
+- makes a `.bak.opi-fan-<date>` backup before every change, and restarts Klipper only if something changed
 
-Se la Creator non risponde o manca il terminale, la salta: basta rifare l'update.
+If the Creator does not answer, or there is no terminal, it is skipped: run the update again.
+
+## Sources
+
+Fan signals: [Noctua microcontroller guide](https://noctua.at/en/support/faqs/microcontroller-guide-pwm-setup-and-rpm-monitoring) and [Noctua PWM specifications](https://noctua.at/pub/media/wysiwyg/Noctua_PWM_specifications_white_paper.pdf). Raspberry Pi: [overlay documentation](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README).
+
+Wire at your own risk: no responsibility is taken for damage to boards or fans.
