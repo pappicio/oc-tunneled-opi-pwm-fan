@@ -6,6 +6,9 @@ OpenCreator plugin for **tunneled mode**: it cools the SBC that runs Klipper wit
 
 `http://opencreatorsbc.local:8099/`
 
+> **Disclaimer:** use this plugin at your own risk. The author takes no responsibility for any damage to the printer,
+> to prints, to property or to people caused by using it.
+
 - **4-wire fan with tachometer: recommended**, for example a **Noctua 5V PWM**. 25 kHz, silent, real RPM and an alarm if the fan stops.
 - **2-wire fan through a MOSFET**: works too, at 20 Hz. No RPM and no alarm.
 
