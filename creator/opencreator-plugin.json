@@ -1,0 +1,9 @@
+{
+  "id": "oc-opi-fan-sensor",
+  "name": "Orange Pi Fan Sensor",
+  "version": "1.0.0",
+  "description": "Creator side of oc-tunneled-opi-pwm-fan (installed by it): Orange Pi temperature, with RPM and % of its fan, in the temperature panel.",
+  "author": "pappicio",
+  "klippy_extras": ["oc_opi_fan.py"],
+  "klipper_config": "opi-fan.cfg"
+}

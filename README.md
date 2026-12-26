@@ -119,34 +119,25 @@ At every cycle the plugin writes on the bridge (needs api-server 1.17.0+ and oc-
 
 On the SBC in `~/printer_data/bridge/data/`, on the Creator in `/usr/data/opencreator/bridge/data/`, at the Creator IP already found by the mode monitor.
 
-Klipper **tunneled** (SBC, `my-printer.cfg`):
+To turn the sending off: `"bridge_enabled": false` in `opi-pwm-fan.json`.
+
+### In Klipper and Mainsail
+
+One line in the temperature panel, on the SBC (tunneled) and on the Creator (SoC):
 
 ```
-[temperature_sensor OrangePi3W_fan_rpm]
-sensor_type: temperature_host
-sensor_path: /home/pi/printer_data/bridge/data/sbc_fan_rpm
+OrangePi3W     45 %     45.2 C
+                        1019 RPM
 ```
 
-Klipper **SoC** (Creator, `my-printer.cfg`):
+It comes from a small Klipper module, `klippy/oc_opi_fan.py`, with the section `[oc_opi_fan OrangePi3W]`. The RPM turn red if the fan is stopped while it should run. When the values are older than 5 minutes (SBC or fan plugin off) the RPM disappear, and on the Creator the temperature is 0.
 
-```
-[temperature_sensor OrangePi3W_fan_rpm]
-sensor_type: temperature_host
-sensor_path: /usr/data/opencreator/bridge/data/sbc_fan_rpm
-```
+You do not have to write anything: `oc-plugin` links module and section at every Klipper start, and takes both away with the plugin.
 
-Mainsail shows it in degrees: the number is the RPM. The file must exist before Klipper starts: it is created at the first sending and stays there. To turn the sending off: `"bridge_enabled": false` in `opi-pwm-fan.json`.
+- **SBC**: they are part of this plugin.
+- **Creator**: the installer sends a small plugin, `oc-opi-fan-sensor`, over SSH (default user `opencreator`, port 22). It asks only if it is missing there or has another version.
 
-### What the installer does in Klipper
-
-You do not have to write those sections by hand. `bin/klipper_sensors.sh` adds only what is missing, and can be run again safely:
-
-- on the SBC, and on the Creator over SSH (it asks user, port and password once; default `opencreator`, port 22)
-- creates `my-printer.cfg` if missing, and its include in `printer.cfg` before the `#*#` block
-- adds `[temperature_sensor OrangePi3W_mcu]` and `[temperature_sensor OrangePi3W_fan_rpm]`, between `# BEGIN opi-pwm-fan` and `# END opi-pwm-fan`
-- makes a `.bak.opi-fan-<date>` backup before every change, and restarts Klipper only if something changed
-
-If the Creator does not answer, or there is no terminal, it is skipped: run the update again.
+Versions before 1.7.0 showed the RPM as degrees, with `[temperature_sensor OrangePi3W_mcu]` and `[temperature_sensor OrangePi3W_fan_rpm]` in `my-printer.cfg`. The update removes those two sections on both machines, after a backup `my-printer.cfg.bak.opi-fan-<date>`. Klipper restarts only if no print is running.
 
 ## Sources
 
@@ -170,7 +161,7 @@ machines, and installs the missing ones:
 For itself, this plugin also installs or checks:
 
 - `gpiod`, if missing, and a sudo rule for the PWM
-- the two Klipper sensors in `my-printer.cfg`, on the SBC and (over SSH, at every install and update, it asks first) on the Creator
+- the Klipper sensor `OrangePi3W`, on the SBC and on the Creator (there with the small plugin `oc-opi-fan-sensor`, over SSH, only if missing or old)
 
 - **At install** it asks the IP address of the Creator (suggested when `opencreatorsoc.local` answers), user `[opencreator]`,
   SSH port `[22]` and password.
@@ -178,4 +169,4 @@ For itself, this plugin also installs or checks:
 - **An update** asks for the other machine only if something is missing there, or for its own part described above.
 - If the other machine is off or the password is wrong, this plugin is installed all the same.
 - During a print nothing of this is installed. To run the check later, from the plugin folder: `sh scripts/oc-peer.sh`
-- **Uninstalling** removes only this plugin, never the ones in the table.
+- **Uninstalling** removes only this plugin, never the ones in the table. On the Creator: `oc-plugin remove oc-opi-fan-sensor`.

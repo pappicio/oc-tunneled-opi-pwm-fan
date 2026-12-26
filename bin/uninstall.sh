@@ -18,4 +18,5 @@ if command -v systemctl >/dev/null 2>&1 && [ -f /etc/systemd/system/opi-pwm-perm
     sudo systemctl daemon-reload 2>/dev/null || true
 fi
 
+echo "On the Creator, if it is there, remove its sensor with: oc-plugin remove oc-opi-fan-sensor"
 echo "opi-pwm-fan uninstall completed."
