@@ -77,8 +77,19 @@ ask() { # text default -> answer in $REPLY
     read -r REPLY < /dev/tty || REPLY=""
     [ -n "$REPLY" ] || REPLY="$2"
 }
+# Linked (oc-plugin link): the API Server of the Creator installs it, no SSH and no password
+SETUP="$(dirname "$PLUGIN_DIR")/oc-tunneled-mode-monitor/scripts/oc_setup.py"
+by_link() {
+    [ -n "$CREATOR_IP" ] && [ -f "$SETUP" ] && python3 -I "$SETUP" check 2>/dev/null || return 1
+    REF="$(git -C "$PLUGIN_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
+    case "$REF" in main|HEAD) REF="" ;; esac
+    echo "[INFO] Creator $CREATOR_IP: installing, without SSH..."
+    python3 -I "$SETUP" install oc-tunneled-opi-pwm-fan ${REF:+--ref "$REF"}
+}
 if up_to_date; then
     echo "[INFO] Creator $CREATOR_IP: already up to date."
+elif by_link; then
+    echo "[INFO] Creator: done."
 elif ! { : > /dev/tty; } 2>/dev/null; then
     echo "[WARN] No terminal for the SSH questions: Creator skipped. From an SSH terminal: sh $PLUGIN_DIR/bin/install.sh"
 else
