@@ -1,4 +1,8 @@
 #!/bin/sh
+if [ -d /usr/data/opencreator ]; then
+    echo "ERROR: this is the printer, and this plugin is for the SBC."
+    exit 1
+fi
 set -e
 
 PLUGIN_DIR="$(cd "$(dirname "$0")/.." && pwd)"
