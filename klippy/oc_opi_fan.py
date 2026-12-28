@@ -11,7 +11,7 @@ import time
 SOC_DATA = "/usr/data/opencreator/bridge/data"          # Creator 5: values sent by the SBC
 SBC_DATA = "~/printer_data/bridge/data"
 SBC_TEMP = "/sys/class/thermal/thermal_zone0/temp"
-PERIOD = 2.0
+PERIOD = 1.0
 MAX_AGE = 300.0     # older values are not shown: the SBC or the fan plugin is off
 
 

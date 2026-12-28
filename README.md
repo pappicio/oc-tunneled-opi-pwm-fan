@@ -112,7 +112,7 @@ If you make it work on another board, open an issue with the model and the pins.
 
 ## Data for Klipper (bridge SBC <-> Creator)
 
-At every cycle the plugin writes on the bridge (needs api-server 1.17.0+ and oc-tunneled-mode-monitor 2.4.0+):
+Every second the plugin writes what has changed on the bridge (needs api-server 1.17.0+ and oc-tunneled-mode-monitor 2.4.0+):
 
 | Key | Value (thousandths) |
 |---|---|

@@ -56,6 +56,12 @@ DEFAULT_CONFIG = {
     "curve_gamma": 2.0
 }
 
+SAMPLE = 1.0            # seconds between two readings, on the page and on the bridge
+CONTROL_MIN = 0.5       # poll_interval, when the curve decides the power again, is not under this
+TACH_WINDOW = 2.0       # RPM over the last seconds: with fewer pulses the number would jump
+HISTORY_EVERY = 2.0
+BRIDGE_ALL_EVERY = 30   # an unchanged value is sent again after these seconds: the Creator hides old ones
+
 startup_boost_until = 0.0
 
 # ------------------------------------------------------------------ bridge
@@ -102,6 +108,7 @@ def creator_ip():
 
 def bridge_loop():
     last_error = None
+    sent, sent_all = {}, 0.0
     while running:
         bridge_event.wait(10)
         bridge_event.clear()
@@ -110,13 +117,20 @@ def bridge_loop():
             values = dict(bridge_latest)
         if not enabled or not values:
             continue
-        for key, value in values.items():
+        if time.monotonic() - sent_all >= BRIDGE_ALL_EVERY:
+            sent, sent_all = {}, time.monotonic()
+        fresh = {key: value for key, value in values.items() if sent.get(key) != value}
+        if not fresh:
+            continue
+        for key, value in fresh.items():
             bridge_local_put(key, value)
+        sent.update(fresh)
         ip = creator_ip()
         if not ip:
+            sent = {}
             continue
         error = None
-        for key, value in values.items():
+        for key, value in fresh.items():
             try:
                 req = urllib.request.Request(f"http://{ip}:8765/api/data/{key}",
                                              data=str(value).encode(), method="POST",
@@ -125,6 +139,7 @@ def bridge_loop():
                     resp.read()
             except Exception as exc:
                 error = f"{key}: {exc}"
+                sent = {}       # all of them again
                 break
         if error != last_error:
             print(f"[BRIDGE] {'errore ' + error if error else 'invio alla Creator ok (' + ip + ')'}", flush=True)
@@ -375,13 +390,29 @@ def compute_pwm_pct(temp, cfg, currently_active):
     return stepped_pct, True
 
 
+class Speed:
+    """RPM from the pulses of the last TACH_WINDOW seconds."""
+
+    def __init__(self, now):
+        self.reads = collections.deque([(now, 0)])      # (time, pulses since the one before)
+
+    def rpm(self, now, pulses, ppr):
+        self.reads.append((now, pulses))
+        while len(self.reads) > 2 and now - self.reads[1][0] >= TACH_WINDOW:
+            self.reads.popleft()
+        dt = now - self.reads[0][0]
+        return int(round(sum(n for _t, n in list(self.reads)[1:]) / dt * 60.0 / ppr)) if dt > 0 else None
+
+
 def pwm_loop():
     last_duty = -1
     last_hw = None
     fan_active = False
-    last_tach_t = time.monotonic()
     tach.take()
+    speed = Speed(time.monotonic())
     stall_since = None
+    decided_at, decided_cfg, pct = None, None, 0
+    history_at = -HISTORY_EVERY
 
     while running:
         temp = read_cpu_temp()
@@ -390,10 +421,16 @@ def pwm_loop():
 
         period_ns = get_period_ns(cfg)
         polarity = polarity_of(cfg)
-        pct, fan_active = compute_pwm_pct(temp, cfg, fan_active)
+        # the power changes at poll_interval, not at every reading: or it would follow each small jump of the temperature
+        poll = max(CONTROL_MIN, float(cfg.get("poll_interval", 2.0)))
+        now = time.monotonic()
+        if decided_at is None or now - decided_at >= poll - 0.1 or cfg != decided_cfg:
+            pct, fan_active = compute_pwm_pct(temp, cfg, fan_active)
+            decided_at, decided_cfg = now, cfg
         boosting = (startup_boost_until - time.monotonic()) > 0
         if boosting:
             pct, fan_active = 100, True
+            decided_at = None
 
         duty_ns = duty_for(pct, period_ns, cfg)
 
@@ -409,14 +446,10 @@ def pwm_loop():
         rpm = None
         now = time.monotonic()
         if tach.ensure(cfg):
-            pulses = tach.take()
-            dt = now - last_tach_t
-            ppr = max(1, int(cfg.get("tach_ppr", 2)))
-            if dt > 0:
-                rpm = int(round(pulses / dt * 60.0 / ppr))
+            rpm = speed.rpm(now, tach.take(), max(1, int(cfg.get("tach_ppr", 2))))
         else:
             tach.take()
-        last_tach_t = now
+            speed = Speed(now)
 
         stall = False
         if rpm is not None and pct > 0 and not boosting:
@@ -440,16 +473,17 @@ def pwm_loop():
             telemetry["rpm"] = rpm
             telemetry["tach_status"] = tach.status
             telemetry["fan_stall"] = stall
-            history.append((round(time.time(), 1), temp, pct, rpm))
+            if now - history_at >= HISTORY_EVERY - 0.1:
+                history.append((round(time.time(), 1), temp, pct, rpm))
+                history_at = now
             if rpm is not None:
                 bridge_latest["sbc_fan_rpm"] = rpm * 1000
                 bridge_latest["sbc_fan_stall"] = 1000 if stall else 0
             bridge_latest["sbc_fan_pwm"] = pct * 1000
         bridge_event.set()
 
-        poll = max(0.5, float(cfg.get("poll_interval", 2.0)))
         remaining = startup_boost_until - time.monotonic()
-        time.sleep(min(poll, remaining) if remaining > 0 else poll)
+        time.sleep(min(SAMPLE, remaining) if remaining > 0 else SAMPLE)
 
 
 def pwm_supervisor():
