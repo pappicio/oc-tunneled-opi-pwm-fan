@@ -138,9 +138,9 @@ It comes from a small Klipper module, `klippy/oc_opi_fan.py`, with the section `
 You do not have to write anything: `oc-plugin` links module and section at every Klipper start, and takes both away with the plugin.
 
 - **SBC**: they are part of this plugin.
-- **Creator**: the installer sends a small plugin, `oc-opi-fan-sensor`, over SSH (default user `opencreator`, port 22). It asks only if it is missing there or has another version.
+- **Creator**: the API Server has the sensor, from version 1.28.1. Nothing of this plugin is installed there. The small plugin `oc-opi-fan-sensor` of the versions before 1.9.0 still works, and can be removed: `oc-plugin remove oc-opi-fan-sensor`.
 
-Versions before 1.7.0 showed the RPM as degrees, with `[temperature_sensor OrangePi3W_mcu]` and `[temperature_sensor OrangePi3W_fan_rpm]` in `my-printer.cfg`. The update removes those two sections on both machines, after a backup `my-printer.cfg.bak.opi-fan-<date>`. Klipper restarts only if no print is running.
+Versions before 1.7.0 showed the RPM as degrees, with `[temperature_sensor OrangePi3W_mcu]` and `[temperature_sensor OrangePi3W_fan_rpm]` in `my-printer.cfg`. The update removes those two sections on the SBC, after a backup `my-printer.cfg.bak.opi-fan-<date>`. Klipper restarts only if no print is running.
 
 ## On the touchscreen
 
@@ -175,12 +175,12 @@ machines, and installs the missing ones:
 For itself, this plugin also installs or checks:
 
 - `gpiod`, if missing, and a sudo rule for the PWM
-- the Klipper sensor `OrangePi3W`, on the SBC and on the Creator (there with the small plugin `oc-opi-fan-sensor`, over SSH, only if missing or old)
+- the Klipper sensor `OrangePi3W`, on the SBC; on the Creator it comes with the API Server, 1.28.1 or later
 
 - **At install** it asks the IP address of the Creator (suggested when `opencreatorsoc.local` answers), user `[opencreator]`,
   SSH port `[22]` and password.
 - What is already there is never touched. The password goes to `ssh` only and is not stored.
-- **An update** asks for the other machine only if something is missing there, or for its own part described above.
+- **An update** asks for the other machine only if something is missing there.
 - If the other machine is off or the password is wrong, this plugin is installed all the same.
 - During a print nothing of this is installed. To run the check later, from the plugin folder: `sh scripts/oc-peer.sh`
-- **Uninstalling** removes only this plugin, never the ones in the table. On the Creator: `oc-plugin remove oc-opi-fan-sensor`.
+- **Uninstalling** removes only this plugin, never the ones in the table.

@@ -48,7 +48,7 @@ known() { sed -n "s/^$1=//p" "$OC_PEER_OUT" 2>/dev/null || true; }    # answers 
 
 # ---------------------------------------------------------------- Klipper sensor
 # [oc_opi_fan OrangePi3W]: temperature, RPM and % in one line. Here oc-plugin links it (see the manifest) and restarts
-# Klipper after this script, never during a print. On the Creator it is a small plugin, oc-opi-fan-sensor, sent over SSH.
+# Klipper after this script, never during a print. On the Creator the API Server has it.
 TARGET_HOME=$(getent passwd "$TARGET_USER" | cut -d: -f6)
 [ -n "$TARGET_HOME" ] || TARGET_HOME="$HOME"
 
@@ -64,57 +64,26 @@ CACHE="$TARGET_HOME/printer_data/bridge/data/creator_ip"
 if [ -z "$CREATOR_IP" ] && [ -f "$TARGET_HOME/printer_data/config/config.json" ]; then
     CREATOR_IP=$(sed -n 's/.*"creator_ip"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$TARGET_HOME/printer_data/config/config.json" | head -n1)
 fi
-# The API Server of the Creator lists its plugins: same version there, nothing to do and no password to ask
-up_to_date() {
-    [ -n "$CREATOR_IP" ] && python3 -I - "$CREATOR_IP" "$PLUGIN_DIR/creator/opencreator-plugin.json" 2>/dev/null <<'EOF'
-import json, sys, urllib.request
-want = json.load(open(sys.argv[2]))
-with urllib.request.urlopen("http://%s:8765/api/plugins" % sys.argv[1], timeout=8) as r:
-    there = {p.get("id"): p.get("version") for p in json.load(r)["plugins"]}
-sys.exit(there.get(want["id"]) != want["version"])
-EOF
-}
-# Questions go straight to the terminal: oc-plugin collects the script's normal
-# output and shows it only at the end, so a printf on stdout would not be visible.
-ask() { # text default -> answer in $REPLY
-    printf "%s [%s]: " "$1" "$2" > /dev/tty
-    read -r REPLY < /dev/tty || REPLY=""
-    [ -n "$REPLY" ] || REPLY="$2"
-}
-# Linked (oc-plugin link): the API Server of the Creator installs it, no SSH and no password
-SETUP="$(dirname "$PLUGIN_DIR")/oc-tunneled-mode-monitor/scripts/oc_setup.py"
-by_link() {
-    [ -n "$CREATOR_IP" ] && [ -f "$SETUP" ] && python3 -I "$SETUP" check 2>/dev/null || return 1
-    REF="$(git -C "$PLUGIN_DIR" rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-    case "$REF" in main|HEAD) REF="" ;; esac
-    echo "[INFO] Creator $CREATOR_IP: installing, without SSH..."
-    python3 -I "$SETUP" install oc-tunneled-opi-pwm-fan ${REF:+--ref "$REF"}
-}
-if up_to_date; then
-    echo "[INFO] Creator $CREATOR_IP: already up to date."
-elif by_link; then
-    echo "[INFO] Creator: done."
-elif ! { : > /dev/tty; } 2>/dev/null; then
-    echo "[WARN] No terminal for the SSH questions: Creator skipped. From an SSH terminal: sh $PLUGIN_DIR/bin/install.sh"
+# There the sensor comes with the API Server, 1.28.1 or later: nothing of this plugin is installed on the Creator
+if [ -z "$CREATOR_IP" ]; then
+    echo "[WARN] Creator not found. The sensor there needs its API Server, 1.28.1 or later."
 else
-    echo "" > /dev/tty
-    echo "=== Orange Pi sensor on the Creator (SoC), via SSH ===" > /dev/tty
-    [ -n "$CREATOR_IP" ] && echo "Creator found: $CREATOR_IP" > /dev/tty
-    ask "Set up the Creator too?" "Y/n"
-    case "$REPLY" in
-        n|N|no|NO|No) echo "[INFO] Creator skipped." | tee /dev/tty;;
-        *)
-            [ -n "$(known HOST)" ] || { ask "Creator IP" "${CREATOR_IP:-opencreatorsoc.local}"; CREATOR_IP=$REPLY; }
-            SSH_USER="$(known USER)"; [ -n "$SSH_USER" ] || { ask "SSH user" "opencreator"; SSH_USER=$REPLY; }
-            SSH_PORT="$(known PORT)"; [ -n "$SSH_PORT" ] || { ask "SSH port" "22"; SSH_PORT=$REPLY; }
-            echo "ssh will now ask for the password of $SSH_USER@$CREATOR_IP (only once)." > /dev/tty
-            if sh "$PLUGIN_DIR/bin/creator_side.sh" | ssh -p "$SSH_PORT" -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new \
-                   -l "$SSH_USER" "$CREATOR_IP" sh -s > /dev/tty 2>&1; then
-                echo "[INFO] Creator: done." | tee /dev/tty
-            else
-                echo "[WARN] Creator not set up (see above). To try again: sh $PLUGIN_DIR/bin/install.sh" | tee /dev/tty
-            fi;;
-    esac
+    python3 -I - "$CREATOR_IP" <<'EOF' || true
+import json, re, sys, urllib.request
+host = sys.argv[1]
+try:
+    with urllib.request.urlopen("http://%s:8765/api/plugins/report" % host, timeout=15) as r:
+        there = {p.get("id"): str(p.get("version")) for p in json.load(r)["plugins"]}
+except Exception as exc:
+    print("[WARN] The API Server of the Creator (%s) does not answer: %s" % (host, exc))
+    sys.exit()
+if [int(n) for n in re.findall(r"\d+", there.get("api-server", "0"))[:3]] < [1, 28, 1]:
+    print("[WARN] The sensor there needs API Server 1.28.1 or later. On the Creator: oc-plugin update api-server")
+else:
+    print("[INFO] Creator %s: the API Server shows it." % host)
+    if "oc-opi-fan-sensor" in there:
+        print("[INFO] The small plugin of the versions before is no longer needed. On the Creator: oc-plugin remove oc-opi-fan-sensor")
+EOF
 fi
 
 rm -f "$OC_PEER_OUT"
