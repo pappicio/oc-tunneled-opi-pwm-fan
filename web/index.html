@@ -112,6 +112,12 @@
       <canvas id="curveCanvas" width="680" height="150"></canvas>
     </div>
 
+    <div class="card" id="hsbar" hidden>
+      <label style="font-weight:600;"><input type="checkbox" id="hs_on" onchange="setScreen({on: this.checked})"> Aggiungi a HappyScreen</label>
+      <div class="form-grid" id="hs_items" style="margin-top:10px;"></div>
+      <div class="stat-sub" id="hs_note"></div>
+    </div>
+
     <div class="card">
       <div class="form-grid">
         <div>
@@ -444,6 +450,40 @@
       document.getElementById("lgPwm").textContent = last ? last[2] + " %" : "--";
       document.getElementById("lgRpm").textContent = last && last[3] !== null ? last[3] + " rpm" : "--";
     }
+    const HS_NAMES = { graph: "Grafico temperatura e velocità", rpm: "Grafico giri (RPM)", manual_override: "Velocità manuale", manual_pwm_pct: "Velocità in manuale",
+      temp_min: "Temperatura di avvio", temp_max: "Temperatura di massima velocità", min_pwm_pct: "PWM minimo", max_pwm_pct: "PWM massimo",
+      curve_gamma: "Forma della curva", hysteresis: "Isteresi spegnimento", pwm_step_pct: "Step di intervento", startup_boost_ms: "Boost all'avvio" };
+    let hs = null;
+    async function askScreen(change) {
+      const res = await fetch("/api/screen", change ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(change) } : {});
+      const out = await res.json();
+      if (!res.ok) throw new Error(out.error || res.status);
+      return out;
+    }
+    async function loadScreen() { try { hs = await askScreen(); } catch (e) { hs = null; } showScreen(); }
+    async function setScreen(change) {
+      try { hs = await askScreen(change); showScreen(); } catch (e) { document.getElementById("hs_note").textContent = "Errore: " + e.message; }
+      setTimeout(loadScreen, 3000);
+    }
+    function showScreen() {
+      document.getElementById("hsbar").hidden = !hs;
+      if (!hs) return;
+      document.getElementById("hs_on").checked = hs.on;
+      document.getElementById("hs_note").textContent = hs.on ? "La pagina della ventola è sullo schermo della stampante, con quello che spunti qui. Si salva da solo. " + (hs.note || "")
+                                                              : "Nessuna pagina sullo schermo della stampante.";
+      const box = document.getElementById("hs_items");
+      box.textContent = "";
+      for (const p of hs.on ? hs.parts : []) {
+        const label = document.createElement("label"), tick = document.createElement("input");
+        tick.type = "checkbox";
+        tick.checked = hs.items.includes(p.id);
+        tick.onchange = () => { const o = hs.items.filter(x => x !== p.id); setScreen({ items: tick.checked ? o.concat(p.id) : o }); };
+        label.append(tick, " " + (HS_NAMES[p.id] || p.text));
+        box.append(label);
+      }
+    }
+    loadScreen();
+
     async function fetchHistory() {
       try {
         const res = await fetch("/api/history");

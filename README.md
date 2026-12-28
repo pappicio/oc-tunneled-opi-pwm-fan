@@ -142,6 +142,17 @@ You do not have to write anything: `oc-plugin` links module and section at every
 
 Versions before 1.7.0 showed the RPM as degrees, with `[temperature_sensor OrangePi3W_mcu]` and `[temperature_sensor OrangePi3W_fan_rpm]` in `my-printer.cfg`. The update removes those two sections on both machines, after a backup `my-printer.cfg.bak.opi-fan-<date>`. Klipper restarts only if no print is running.
 
+## On the touchscreen
+
+With [HappyScreen](https://opencreatorcfw.github.io/happyscreen/) 0.8.0 or newer the printer's touchscreen can have an **SBC fan** page.
+Turn on **Aggiungi a HappyScreen** in the web page and tick what you want there; it is saved at once. It is off until you want it. On
+the screen: **Settings**, **HappyPlugins**, or hold a widget on the home screen and add **SBC fan**.
+
+- Graphs of temperature, speed and RPM of the last 30 minutes (they start when the screen starts), and sliders for the settings of
+  the curve and the manual speed. What belongs to the wiring (kind of fan, inverted signal, tachometer) is only in the web page.
+- It works in tunneled and in SoC mode. The graphs come from the sensor in Klipper; the settings go through Moonraker, never through
+  Klipper. The API Server of the printer (1.26.1 or newer) puts the page there and takes it away.
+
 ## Sources
 
 Fan signals: [Noctua microcontroller guide](https://noctua.at/en/support/faqs/microcontroller-guide-pwm-setup-and-rpm-monitoring) and [Noctua PWM specifications](https://noctua.at/pub/media/wysiwyg/Noctua_PWM_specifications_white_paper.pdf). Raspberry Pi: [overlay documentation](https://github.com/raspberrypi/firmware/blob/master/boot/overlays/README).

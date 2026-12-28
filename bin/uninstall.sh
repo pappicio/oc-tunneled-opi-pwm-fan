@@ -1,6 +1,9 @@
 #!/bin/sh
 set -e
 
+# its page on the touchscreen of the printer
+python3 "$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)/fan_daemon.py" --remove-page || true
+
 SUDOERS_FILE="/etc/sudoers.d/opi-pwm-fan"
 
 if [ -d /sys/class/pwm/pwmchip0/pwm0 ]; then

@@ -11,9 +11,15 @@ import collections
 import re
 import traceback
 import urllib.request
+import urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(BASE_DIR, "bin"))
+sys.dont_write_bytecode = True
+from fan_screen import PAGE, Screen  # noqa: E402
+from happyscreen import ask as ask_printer  # noqa: E402
+
 # Default nel repo (mai scritto); config utente fuori dal repo, cosi' git resta pulito
 DEFAULTS_FILE = os.path.join(BASE_DIR, "config.json")
 CONFIG_DIR = os.path.expanduser("~/printer_data/config")
@@ -496,6 +502,8 @@ class WebHandler(BaseHTTPRequestHandler):
                 self.wfile.write(content)
             except Exception as e:
                 self._send_json({"error": str(e)}, 500)
+        elif self.path == "/api/screen":
+            self._send_json(screen.for_web(screen.fresh()))
         elif self.path == "/api/history":
             with state_lock:
                 rows = list(history)
@@ -511,7 +519,15 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Not found"}, 404)
 
     def do_POST(self):
-        if self.path == "/api/config":
+        if self.path == "/api/screen":
+            try:
+                raw = self.rfile.read(min(16384, int(self.headers.get("Content-Length", 0))))
+                self._send_json(screen.for_web(screen.set(json.loads(raw.decode("utf-8")))))
+            except (ValueError, AttributeError) as e:
+                self._send_json({"error": str(e)}, 400)
+            except OSError as e:
+                self._send_json({"error": str(e)}, 500)
+        elif self.path == "/api/config":
             length = int(self.headers.get("Content-Length", 0))
             raw = self.rfile.read(length)
             try:
@@ -534,9 +550,41 @@ class WebHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "Not found"}, 404)
 
 
+# ------------------------------------------------------------------ pagina su HappyScreen
+API_PORT = int(os.environ.get("OC_PRINTER_API_PORT") or 8765)
+stopped = threading.Event()
+screen = None
+
+
+def screen_config():
+    with state_lock:
+        return config.copy()
+
+
+def screen_status():
+    with state_lock:
+        return telemetry.copy()
+
+
+def screen_save(key, value):
+    with state_lock:
+        config[key] = value
+        save_config()
+
+
+def make_screen():
+    with open(os.path.join(BASE_DIR, "opencreator-plugin.json"), encoding="utf-8") as f:
+        version = json.load(f)["version"]
+    return Screen(screen_config, screen_status, screen_save, creator_ip, version,
+                  os.path.join(CONFIG_DIR, "opi-pwm-fan-screen.json"), lambda text: print(text, flush=True), stopped,
+                  os.environ.get("OC_MODE_MONITOR") or "http://127.0.0.1:8765",
+                  os.environ.get("OC_LOCAL_MOONRAKER") or "http://127.0.0.1:7125", API_PORT)
+
+
 def cleanup(signum=None, frame=None):
     global running
     running = False
+    stopped.set()
     tach.stop()
     # In uscita lascia la ventola al 100%.
     with state_lock:
@@ -546,6 +594,12 @@ def cleanup(signum=None, frame=None):
 
 
 def main():
+    if "--remove-page" in sys.argv[1:]:
+        try:
+            print(ask_printer(creator_ip(), API_PORT, "cmd/oc-happyscreen", json.dumps({"remove": PAGE}).encode()).get("stdout", "").strip())
+        except (OSError, ValueError):
+            pass                # nessuna pagina, o stampante spenta
+        return
     signal.signal(signal.SIGTERM, cleanup)
     signal.signal(signal.SIGINT, cleanup)
 
@@ -561,8 +615,9 @@ def main():
         check=False,
     )
 
-    global startup_boost_until
+    global startup_boost_until, screen
     load_config()
+    screen = make_screen()
     setup_pwm()
     with state_lock:
         startup_boost_until = time.monotonic() + max(100, min(3000, int(config.get("startup_boost_ms", 1000)))) / 1000.0
@@ -570,6 +625,7 @@ def main():
     t = threading.Thread(target=pwm_supervisor, daemon=True)
     t.start()
     threading.Thread(target=bridge_loop, name="bridge", daemon=True).start()
+    screen.start()
 
     print(f"[INFO] Web UI attiva su http://0.0.0.0:{WEB_PORT}", flush=True)
     server.serve_forever()
