@@ -42,7 +42,7 @@ if ! command -v gpiomon >/dev/null 2>&1; then
 fi
 
 OC_PEER_OUT="$(mktemp 2>/dev/null || echo "/tmp/oc-peer.$$")"; export OC_PEER_OUT    # its answers, for the SBC step below
-# Other side (SoC / SBC), mDNS, API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
+# Other side (SoC / SBC), API Server and Mode Monitor: asks, and installs only what is missing. Never fatal.
 sh "$PLUGIN_DIR/scripts/oc-peer.sh" sbc "${1:-}" || true
 known() { sed -n "s/^$1=//p" "$OC_PEER_OUT" 2>/dev/null || true; }    # answers given to oc-peer.sh
 

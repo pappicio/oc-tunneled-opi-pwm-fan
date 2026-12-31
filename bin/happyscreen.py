@@ -16,6 +16,8 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import oc_net
+
 AGAIN = 60.0
 MAX_MESSAGE = 1024 * 1024
 
@@ -26,7 +28,8 @@ class Closed(OSError):
 
 def ask(ip, port, path, data=None):
     request = urllib.request.Request("http://%s:%d/api/%s" % (ip, port, path), data=data)
-    with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=8) as r:
+    go = oc_net.send if path.startswith("cmd/") else urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+    with go(request, timeout=8) as r:
         return json.load(r)
 
 
